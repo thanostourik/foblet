@@ -1,0 +1,94 @@
+package address
+
+import (
+	"bytes"
+	"encoding/base64"
+	"io"
+	"net/http"
+)
+
+// a shorter secret could also be ordinary data, such as a few bytes of a git pack
+const shortestHidden = 8
+
+func hideSecrets(response *http.Response, secrets ...string) {
+	var hidden [][]byte
+	for _, secret := range secrets {
+		if len(secret) >= shortestHidden {
+			hidden = append(hidden, []byte(secret))
+		}
+	}
+	// a 101 answer's body is the connection itself, which the proxy needs as it is
+	if len(hidden) == 0 || response.StatusCode == http.StatusSwitchingProtocols {
+		return
+	}
+	for _, values := range response.Header {
+		for i, value := range values {
+			values[i] = string(blank([]byte(value), hidden))
+		}
+	}
+	response.Body = &hidingBody{source: response.Body, secrets: hidden}
+}
+
+func basicValue(username, secret string) string {
+	return base64.StdEncoding.EncodeToString([]byte(username + ":" + secret))
+}
+
+func blank(data []byte, secrets [][]byte) []byte {
+	for _, secret := range secrets {
+		for at := 0; ; {
+			found := bytes.Index(data[at:], secret)
+			if found < 0 {
+				break
+			}
+			// the same length, so the answer's Content-Length stays right
+			for i := range secret {
+				data[at+found+i] = 'x'
+			}
+			at += found + len(secret)
+		}
+	}
+	return data
+}
+
+type hidingBody struct {
+	source  io.ReadCloser
+	secrets [][]byte
+	pending []byte
+	err     error
+}
+
+func (h *hidingBody) Read(into []byte) (int, error) {
+	for h.ready() == 0 && h.err == nil {
+		chunk := make([]byte, 32<<10)
+		var n int
+		n, h.err = h.source.Read(chunk)
+		h.pending = blank(append(h.pending, chunk[:n]...), h.secrets)
+	}
+	n := copy(into, h.pending[:h.ready()])
+	h.pending = h.pending[n:]
+	if n == 0 {
+		return 0, h.err
+	}
+	return n, nil
+}
+
+func (h *hidingBody) ready() int {
+	if h.err != nil {
+		return len(h.pending)
+	}
+	// an end that may be the start of a secret stays back until the rest of it has arrived
+	held := 0
+	for _, secret := range h.secrets {
+		for size := min(len(secret)-1, len(h.pending)); size > held; size-- {
+			if bytes.HasSuffix(h.pending, secret[:size]) {
+				held = size
+				break
+			}
+		}
+	}
+	return len(h.pending) - held
+}
+
+func (h *hidingBody) Close() error {
+	return h.source.Close()
+}
