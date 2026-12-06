@@ -152,7 +152,7 @@ func (s *Server) route(r *http.Request) (forward, int, error) {
 	switch {
 	case name == "" && address == "":
 		if to.front == nil {
-			return forward{}, http.StatusBadRequest, fmt.Errorf("foblet adds no login for %s: name one with the %s and %s headers", r.Host, LoginHeader, AddressHeader)
+			return forward{}, http.StatusBadRequest, fmt.Errorf("no login to add for %s: name one with the %s and %s headers", r.Host, LoginHeader, AddressHeader)
 		}
 		return to, 0, nil
 	case name == "" || address == "":
@@ -160,7 +160,7 @@ func (s *Server) route(r *http.Request) (forward, int, error) {
 	}
 	newLogin, ok := s.logins[name]
 	if !ok {
-		return forward{}, http.StatusBadRequest, fmt.Errorf("foblet has no login %q, only %s", name, strings.Join(s.loginNames(), ", "))
+		return forward{}, http.StatusBadRequest, fmt.Errorf("there is no login %q, only %s", name, strings.Join(s.loginNames(), ", "))
 	}
 	base, err := url.Parse(address)
 	if err != nil || base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
