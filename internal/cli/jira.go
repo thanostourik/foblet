@@ -1,0 +1,846 @@
+package cli
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/andygrunwald/go-jira"
+
+	"github.com/thanostourik/foblet/internal/forward"
+	"github.com/thanostourik/foblet/internal/module"
+)
+
+const jiraUsage = `usage: foblet jira --url <jira address> [--json] <command>
+
+  search <jql> [--max <n>]          the issues that match, at most 50 unless --max says otherwise
+  view <key>                        one issue, with its links, attachments and comments
+  create --project <key> --type <name> --summary <text> [--description <text>] [--field <id>=<value>]...
+  edit <key> [--summary <text>] [--description <text>] [--field <id>=<value>]...
+  comment <key> <text>
+  transition <key> [<name>] [--field <id>=<value>]...
+                                    move the issue by a transition or status name; with no name,
+                                    list the issue's transitions
+  assign <key> <user>               a username, or an account id on Jira Cloud; "none" unassigns
+  link <key> <type> <other key>     "link PROJ-1 Blocks PROJ-2" makes PROJ-1 block PROJ-2
+  attachment download <key> [<id or file name>...] [--to <folder>]
+                                    all attachments, or the ones named, into the current folder
+  attachment upload <key> <file>...
+  api <method> <path> [--data <json>]
+                                    any other Jira call, such as: api GET /rest/api/2/myself
+
+A text or --data given as "-" is read from standard input. The <value> of --field is JSON, such as
+5, "text" or ["a","b"], and a value that is not JSON is taken as text.
+
+--json prints JSON instead of plain text. Self-hosted Jira logs in with a session, with the
+username and secret of the entry for --url. Jira Cloud (*.atlassian.net) takes the entry's username
+as the account's email and its secret as an API token.`
+
+var searchFields = []string{"summary", "status", "issuetype", "priority", "assignee", "updated"}
+
+type jiraRun struct {
+	url    string
+	asJSON bool
+	base   *url.URL
+	web    *http.Client
+	client *jira.Client
+	cloud  bool
+}
+
+func jiraCommand(args []string) error {
+	run := &jiraRun{}
+	top := run.flags("jira")
+	if err := top.Parse(args); err != nil {
+		return errReported
+	}
+	rest := top.Args()
+	if len(rest) > 1 && rest[0] == "attachment" {
+		rest = append([]string{rest[0] + " " + rest[1]}, rest[2:]...)
+	}
+	commands := map[string]func([]string) error{
+		"search":              run.search,
+		"view":                run.view,
+		"create":              run.create,
+		"edit":                run.edit,
+		"comment":             run.comment,
+		"transition":          run.transition,
+		"assign":              run.assign,
+		"link":                run.link,
+		"attachment download": run.download,
+		"attachment upload":   run.upload,
+		"api":                 run.api,
+	}
+	if len(rest) == 0 || commands[rest[0]] == nil {
+		return errors.New(jiraUsage)
+	}
+	return commands[rest[0]](rest[1:])
+}
+
+func (j *jiraRun) flags(name string) *flag.FlagSet {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.StringVar(&j.url, "url", j.url, "the address of the Jira")
+	flags.BoolVar(&j.asJSON, "json", j.asJSON, "print JSON")
+	flags.Usage = func() { fmt.Fprintln(os.Stderr, jiraUsage) }
+	return flags
+}
+
+func fieldFlag(flags *flag.FlagSet, into map[string]any) {
+	flags.Func("field", "a field as <id>=<value>", func(text string) error {
+		id, value, ok := strings.Cut(text, "=")
+		if !ok || id == "" {
+			return fmt.Errorf("give a field as <id>=<value>, got %q", text)
+		}
+		var parsed any
+		if json.Unmarshal([]byte(value), &parsed) != nil {
+			parsed = value
+		}
+		into[id] = parsed
+		return nil
+	})
+}
+
+func (j *jiraRun) parse(flags *flag.FlagSet, args []string, usage string, valid func(n int) bool) ([]string, error) {
+	positional, err := parse(flags, args)
+	if err != nil {
+		return nil, err
+	}
+	if !valid(len(positional)) {
+		return nil, errors.New("usage: foblet jira --url <jira address> " + usage)
+	}
+	if j.url == "" {
+		return nil, errors.New("name the Jira with --url, such as --url https://jira.example.com")
+	}
+	base, err := url.Parse(strings.TrimRight(j.url, "/"))
+	if err != nil || base.Scheme != "https" || !module.ValidHost(base.Host) || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+		return nil, fmt.Errorf("--url must look like https://jira.example.com or https://example.com/jira, got %q", j.url)
+	}
+	j.base, j.cloud = base, forward.JiraCloud(base.String())
+	j.web = jiraHTTPClient(base)
+	j.client, err = jira.NewClient(j.web, base.String())
+	return positional, err
+}
+
+func exactly(count int) func(int) bool { return func(n int) bool { return n == count } }
+
+func text(value string) (string, error) {
+	if value != "-" {
+		return value, nil
+	}
+	data, err := io.ReadAll(os.Stdin)
+	return string(data), err
+}
+
+func (j *jiraRun) print(value any, plain func(w *tabwriter.Writer)) error {
+	if j.asJSON {
+		encoder := json.NewEncoder(os.Stdout)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(value)
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	plain(w)
+	return w.Flush()
+}
+
+func (j *jiraRun) do(method, path string, payload any, into any) error {
+	request, err := j.client.NewRequest(method, path, payload)
+	if err != nil {
+		return err
+	}
+	response, err := j.client.Do(request, into)
+	if err != nil {
+		return jiraFailure(response, err)
+	}
+	return nil
+}
+
+func issuePath(key string, rest ...string) string {
+	return "rest/api/2/issue/" + strings.Join(append([]string{url.PathEscape(key)}, rest...), "/")
+}
+
+func (j *jiraRun) browse(key string) string {
+	return j.base.String() + "/browse/" + url.PathEscape(key)
+}
+
+type userOut struct {
+	DisplayName string `json:"displayName"`
+	Name        string `json:"name,omitempty"`
+	AccountID   string `json:"accountId,omitempty"`
+}
+
+func userOf(user *jira.User) *userOut {
+	if user == nil || (user.DisplayName == "" && user.Name == "" && user.AccountID == "") {
+		return nil
+	}
+	return &userOut{DisplayName: user.DisplayName, Name: user.Name, AccountID: user.AccountID}
+}
+
+func (u *userOut) String() string {
+	if u == nil {
+		return "-"
+	}
+	if id := u.Name + u.AccountID; id != "" {
+		return u.DisplayName + " (" + id + ")"
+	}
+	return u.DisplayName
+}
+
+func named[T any](value *T, name func(*T) string) string {
+	if value == nil {
+		return ""
+	}
+	return name(value)
+}
+
+func when(value jira.Time) string {
+	if time.Time(value).IsZero() {
+		return ""
+	}
+	return time.Time(value).Format(time.RFC3339)
+}
+
+func whenText(value string) string {
+	parsed, err := time.Parse("2006-01-02T15:04:05.000-0700", value)
+	if err != nil {
+		return value
+	}
+	return parsed.Format(time.RFC3339)
+}
+
+func cell(value string) string {
+	return strings.NewReplacer("\t", " ", "\n", " ", "\r", " ").Replace(value)
+}
+
+func orDash(value string) string {
+	if value == "" {
+		return "-"
+	}
+	return value
+}
+
+type issueLine struct {
+	Key      string   `json:"key"`
+	Summary  string   `json:"summary"`
+	Status   string   `json:"status"`
+	Type     string   `json:"type"`
+	Priority string   `json:"priority,omitempty"`
+	Assignee *userOut `json:"assignee"`
+	Updated  string   `json:"updated,omitempty"`
+}
+
+func lineOf(issue jira.Issue) issueLine {
+	fields := issue.Fields
+	if fields == nil {
+		fields = &jira.IssueFields{}
+	}
+	return issueLine{
+		Key:      issue.Key,
+		Summary:  fields.Summary,
+		Status:   named(fields.Status, func(s *jira.Status) string { return s.Name }),
+		Type:     fields.Type.Name,
+		Priority: named(fields.Priority, func(p *jira.Priority) string { return p.Name }),
+		Assignee: userOf(fields.Assignee),
+		Updated:  when(fields.Updated),
+	}
+}
+
+func (j *jiraRun) search(args []string) error {
+	flags := j.flags("search")
+	most := flags.Int("max", 50, "the most issues to print")
+	positional, err := j.parse(flags, args, "search <jql> [--max <n>]", exactly(1))
+	if err != nil {
+		return err
+	}
+	if *most < 1 {
+		return errors.New("--max must be 1 or more")
+	}
+	jql := positional[0]
+	var found []jira.Issue
+	var total *int
+	more := false
+	if j.cloud {
+		token := ""
+		for len(found) < *most {
+			page, response, err := j.client.Issue.SearchV2JQL(jql, &jira.SearchOptionsV2{NextPageToken: token,
+				MaxResults: min(*most-len(found), 100), Fields: searchFields})
+			if err != nil {
+				return jiraFailure(response, err)
+			}
+			found = append(found, page...)
+			more = !response.IsLast && response.NextPageToken != ""
+			if !more || len(page) == 0 {
+				break
+			}
+			token = response.NextPageToken
+		}
+		found = found[:min(len(found), *most)]
+	} else {
+		for {
+			page, response, err := j.client.Issue.Search(jql, &jira.SearchOptions{StartAt: len(found),
+				MaxResults: min(*most-len(found), 100), Fields: searchFields})
+			if err != nil {
+				return jiraFailure(response, err)
+			}
+			found = append(found, page...)
+			total = &response.Total
+			if len(page) == 0 || len(found) >= *total || len(found) >= *most {
+				break
+			}
+		}
+		found = found[:min(len(found), *most)]
+		more = len(found) < *total
+	}
+	lines := make([]issueLine, 0, len(found))
+	for _, issue := range found {
+		lines = append(lines, lineOf(issue))
+	}
+	result := struct {
+		Issues []issueLine `json:"issues"`
+		Total  *int        `json:"total,omitempty"`
+		More   bool        `json:"more"`
+	}{lines, total, more}
+	return j.print(result, func(w *tabwriter.Writer) {
+		for _, line := range lines {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", line.Key, cell(line.Status), cell(line.Type), cell(line.Assignee.String()), cell(line.Summary))
+		}
+		switch {
+		case total != nil:
+			fmt.Fprintf(w, "%d of %d issues\n", len(lines), *total)
+		case more:
+			fmt.Fprintf(w, "%d issues, and more match: raise --max to see them\n", len(lines))
+		default:
+			fmt.Fprintf(w, "%d issues\n", len(lines))
+		}
+	})
+}
+
+type linkOut struct {
+	Relation string `json:"relation"`
+	Key      string `json:"key"`
+	Summary  string `json:"summary,omitempty"`
+	Status   string `json:"status,omitempty"`
+}
+
+type attachmentOut struct {
+	ID       string   `json:"id"`
+	Filename string   `json:"filename"`
+	Size     int      `json:"size"`
+	MimeType string   `json:"mimeType,omitempty"`
+	Created  string   `json:"created,omitempty"`
+	Author   *userOut `json:"author,omitempty"`
+}
+
+type commentOut struct {
+	ID      string   `json:"id"`
+	Author  *userOut `json:"author"`
+	Created string   `json:"created"`
+	Body    string   `json:"body"`
+}
+
+type issueOut struct {
+	issueLine
+	URL         string          `json:"url"`
+	Resolution  string          `json:"resolution,omitempty"`
+	Reporter    *userOut        `json:"reporter"`
+	Created     string          `json:"created,omitempty"`
+	Labels      []string        `json:"labels"`
+	Components  []string        `json:"components"`
+	Parent      string          `json:"parent,omitempty"`
+	Description string          `json:"description"`
+	Links       []linkOut       `json:"links"`
+	Subtasks    []issueLine     `json:"subtasks"`
+	Attachments []attachmentOut `json:"attachments"`
+	Comments    []commentOut    `json:"comments"`
+	Fields      map[string]any  `json:"fields"`
+}
+
+func (j *jiraRun) view(args []string) error {
+	flags := j.flags("view")
+	positional, err := j.parse(flags, args, "view <key>", exactly(1))
+	if err != nil {
+		return err
+	}
+	issue, response, err := j.client.Issue.Get(positional[0], nil)
+	if err != nil {
+		return jiraFailure(response, err)
+	}
+	fields := issue.Fields
+	if fields == nil {
+		fields = &jira.IssueFields{}
+	}
+	out := issueOut{
+		issueLine:   lineOf(*issue),
+		URL:         j.browse(issue.Key),
+		Resolution:  named(fields.Resolution, func(r *jira.Resolution) string { return r.Name }),
+		Reporter:    userOf(fields.Reporter),
+		Created:     when(fields.Created),
+		Labels:      append([]string{}, fields.Labels...),
+		Components:  []string{},
+		Parent:      named(fields.Parent, func(p *jira.Parent) string { return p.Key }),
+		Description: fields.Description,
+		Links:       []linkOut{},
+		Subtasks:    []issueLine{},
+		Attachments: []attachmentOut{},
+		Comments:    []commentOut{},
+		Fields:      map[string]any{},
+	}
+	for _, component := range fields.Components {
+		out.Components = append(out.Components, component.Name)
+	}
+	for _, link := range fields.IssueLinks {
+		relation, other := link.Type.Outward, link.OutwardIssue
+		if other == nil {
+			relation, other = link.Type.Inward, link.InwardIssue
+		}
+		if other == nil {
+			continue
+		}
+		line := lineOf(*other)
+		out.Links = append(out.Links, linkOut{Relation: relation, Key: line.Key, Summary: line.Summary, Status: line.Status})
+	}
+	for _, subtask := range fields.Subtasks {
+		out.Subtasks = append(out.Subtasks, lineOf(jira.Issue{Key: subtask.Key, Fields: &subtask.Fields}))
+	}
+	for _, attachment := range fields.Attachments {
+		out.Attachments = append(out.Attachments, attachmentOut{ID: attachment.ID, Filename: attachment.Filename,
+			Size: attachment.Size, MimeType: attachment.MimeType, Created: whenText(attachment.Created), Author: userOf(attachment.Author)})
+	}
+	if fields.Comments != nil {
+		for _, comment := range fields.Comments.Comments {
+			out.Comments = append(out.Comments, commentOut{ID: comment.ID, Author: userOf(&comment.Author),
+				Created: whenText(comment.Created), Body: comment.Body})
+		}
+	}
+	for id, value := range fields.Unknowns {
+		if value != nil {
+			out.Fields[id] = value
+		}
+	}
+	return j.print(out, func(w *tabwriter.Writer) {
+		fmt.Fprintf(w, "%s  %s\n%s\n\n", out.Key, cell(out.Summary), out.URL)
+		fmt.Fprintf(w, "type\t%s\nstatus\t%s\n", cell(out.Type), cell(out.Status))
+		if out.Resolution != "" {
+			fmt.Fprintf(w, "resolution\t%s\n", out.Resolution)
+		}
+		fmt.Fprintf(w, "priority\t%s\nassignee\t%s\nreporter\t%s\ncreated\t%s\nupdated\t%s\n", orDash(out.Priority),
+			out.Assignee, out.Reporter, out.Created, out.Updated)
+		if len(out.Labels) > 0 {
+			fmt.Fprintf(w, "labels\t%s\n", strings.Join(out.Labels, ", "))
+		}
+		if len(out.Components) > 0 {
+			fmt.Fprintf(w, "components\t%s\n", strings.Join(out.Components, ", "))
+		}
+		if out.Parent != "" {
+			fmt.Fprintf(w, "parent\t%s\n", out.Parent)
+		}
+		if len(out.Links) > 0 {
+			fmt.Fprintln(w, "\nlinks")
+			for _, link := range out.Links {
+				fmt.Fprintf(w, "  %s\t%s\t%s\t%s\n", cell(link.Relation), link.Key, cell(link.Status), cell(link.Summary))
+			}
+		}
+		if len(out.Subtasks) > 0 {
+			fmt.Fprintln(w, "\nsubtasks")
+			for _, subtask := range out.Subtasks {
+				fmt.Fprintf(w, "  %s\t%s\t%s\n", subtask.Key, cell(subtask.Status), cell(subtask.Summary))
+			}
+		}
+		if len(out.Attachments) > 0 {
+			fmt.Fprintln(w, "\nattachments")
+			for _, attachment := range out.Attachments {
+				fmt.Fprintf(w, "  %s\t%s\t%d bytes\t%s\n", attachment.ID, cell(attachment.Filename), attachment.Size, attachment.MimeType)
+			}
+		}
+		w.Flush()
+		if out.Description != "" {
+			fmt.Printf("\ndescription\n%s\n", out.Description)
+		}
+		for _, comment := range out.Comments {
+			fmt.Printf("\ncomment %s by %s, %s\n%s\n", comment.ID, comment.Author, comment.Created, comment.Body)
+		}
+	})
+}
+
+func (j *jiraRun) create(args []string) error {
+	flags := j.flags("create")
+	project := flags.String("project", "", "the project key")
+	kind := flags.String("type", "", "the issue type, such as Task")
+	summary := flags.String("summary", "", "the summary")
+	description := flags.String("description", "", "the description")
+	fields := map[string]any{}
+	fieldFlag(flags, fields)
+	usage := "create --project <key> --type <name> --summary <text> [--description <text>] [--field <id>=<value>]..."
+	if _, err := j.parse(flags, args, usage, exactly(0)); err != nil {
+		return err
+	}
+	if *project == "" || *kind == "" || *summary == "" {
+		return errors.New("usage: foblet jira --url <jira address> " + usage)
+	}
+	fields["project"] = map[string]string{"key": *project}
+	fields["issuetype"] = map[string]string{"name": *kind}
+	fields["summary"] = *summary
+	if *description != "" {
+		value, err := text(*description)
+		if err != nil {
+			return err
+		}
+		fields["description"] = value
+	}
+	var created struct {
+		ID  string `json:"id"`
+		Key string `json:"key"`
+	}
+	if err := j.do(http.MethodPost, "rest/api/2/issue", map[string]any{"fields": fields}, &created); err != nil {
+		return err
+	}
+	result := struct {
+		Key string `json:"key"`
+		ID  string `json:"id"`
+		URL string `json:"url"`
+	}{created.Key, created.ID, j.browse(created.Key)}
+	return j.print(result, func(w *tabwriter.Writer) { fmt.Fprintf(w, "created %s %s\n", result.Key, result.URL) })
+}
+
+func (j *jiraRun) edit(args []string) error {
+	flags := j.flags("edit")
+	fields := map[string]any{}
+	flags.Func("summary", "the new summary", func(value string) error { fields["summary"] = value; return nil })
+	description := flags.String("description", "", "the new description")
+	fieldFlag(flags, fields)
+	usage := "edit <key> [--summary <text>] [--description <text>] [--field <id>=<value>]..."
+	positional, err := j.parse(flags, args, usage, exactly(1))
+	if err != nil {
+		return err
+	}
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == "description" {
+			fields["description"], err = text(*description)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	if len(fields) == 0 {
+		return errors.New("nothing to change: give --summary, --description or --field")
+	}
+	key := positional[0]
+	if err := j.do(http.MethodPut, issuePath(key), map[string]any{"fields": fields}, nil); err != nil {
+		return err
+	}
+	return j.print(map[string]string{"key": key}, func(w *tabwriter.Writer) { fmt.Fprintf(w, "updated %s\n", key) })
+}
+
+func (j *jiraRun) comment(args []string) error {
+	flags := j.flags("comment")
+	positional, err := j.parse(flags, args, "comment <key> <text>", exactly(2))
+	if err != nil {
+		return err
+	}
+	key := positional[0]
+	body, err := text(positional[1])
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(body) == "" {
+		return errors.New("the comment is empty")
+	}
+	var added jira.Comment
+	if err := j.do(http.MethodPost, issuePath(key, "comment"), map[string]string{"body": body}, &added); err != nil {
+		return err
+	}
+	result := map[string]string{"key": key, "id": added.ID}
+	return j.print(result, func(w *tabwriter.Writer) { fmt.Fprintf(w, "added comment %s to %s\n", added.ID, key) })
+}
+
+func (j *jiraRun) transition(args []string) error {
+	flags := j.flags("transition")
+	fields := map[string]any{}
+	fieldFlag(flags, fields)
+	positional, err := j.parse(flags, args, "transition <key> [<name>] [--field <id>=<value>]...",
+		func(n int) bool { return n == 1 || n == 2 })
+	if err != nil {
+		return err
+	}
+	key := positional[0]
+	transitions, response, err := j.client.Issue.GetTransitions(key)
+	if err != nil {
+		return jiraFailure(response, err)
+	}
+	type transitionOut struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		To   string `json:"to"`
+	}
+	available := make([]transitionOut, 0, len(transitions))
+	for _, t := range transitions {
+		available = append(available, transitionOut{ID: t.ID, Name: t.Name, To: t.To.Name})
+	}
+	list := func(w *tabwriter.Writer) {
+		for _, t := range available {
+			fmt.Fprintf(w, "%s\t%s\t-> %s\n", t.ID, t.Name, t.To)
+		}
+	}
+	if len(positional) == 1 {
+		return j.print(available, list)
+	}
+	name := positional[1]
+	var matches []transitionOut
+	for _, by := range []func(transitionOut) string{
+		func(t transitionOut) string { return t.ID },
+		func(t transitionOut) string { return t.Name },
+		func(t transitionOut) string { return t.To },
+	} {
+		for _, t := range available {
+			if strings.EqualFold(by(t), name) {
+				matches = append(matches, t)
+			}
+		}
+		if len(matches) > 0 {
+			break
+		}
+	}
+	if len(matches) != 1 {
+		var names strings.Builder
+		w := tabwriter.NewWriter(&names, 0, 0, 2, ' ', 0)
+		list(w)
+		w.Flush()
+		problem := "no transition of %s is or leads to %q"
+		if len(matches) > 1 {
+			problem = "more than one transition of %s matches %q: give its id"
+		}
+		return fmt.Errorf(problem+". The transitions are:\n%s", key, name, strings.TrimRight(names.String(), "\n"))
+	}
+	chosen := matches[0]
+	payload := map[string]any{"transition": map[string]string{"id": chosen.ID}}
+	if len(fields) > 0 {
+		payload["fields"] = fields
+	}
+	if err := j.do(http.MethodPost, issuePath(key, "transitions"), payload, nil); err != nil {
+		return err
+	}
+	result := map[string]string{"key": key, "transition": chosen.Name, "status": chosen.To}
+	return j.print(result, func(w *tabwriter.Writer) { fmt.Fprintf(w, "moved %s to %s\n", key, chosen.To) })
+}
+
+func (j *jiraRun) assign(args []string) error {
+	flags := j.flags("assign")
+	positional, err := j.parse(flags, args, "assign <key> <user>", exactly(2))
+	if err != nil {
+		return err
+	}
+	key, user := positional[0], positional[1]
+	field := "name"
+	if j.cloud {
+		field = "accountId"
+	}
+	var value any = user
+	if user == "none" {
+		value = nil
+	}
+	if err := j.do(http.MethodPut, issuePath(key, "assignee"), map[string]any{field: value}, nil); err != nil {
+		return err
+	}
+	return j.print(map[string]any{"key": key, "assignee": value}, func(w *tabwriter.Writer) {
+		if value == nil {
+			fmt.Fprintf(w, "unassigned %s\n", key)
+			return
+		}
+		fmt.Fprintf(w, "assigned %s to %s\n", key, user)
+	})
+}
+
+func (j *jiraRun) link(args []string) error {
+	flags := j.flags("link")
+	positional, err := j.parse(flags, args, "link <key> <type> <other key>", exactly(3))
+	if err != nil {
+		return err
+	}
+	key, kind, other := positional[0], positional[1], positional[2]
+	// Jira's issueLink names the issue that does the outward verb ("blocks") inwardIssue
+	payload := map[string]any{"type": map[string]string{"name": kind},
+		"inwardIssue": map[string]string{"key": key}, "outwardIssue": map[string]string{"key": other}}
+	if err := j.do(http.MethodPost, "rest/api/2/issueLink", payload, nil); err != nil {
+		return err
+	}
+	result := map[string]string{"key": key, "type": kind, "other": other}
+	return j.print(result, func(w *tabwriter.Writer) { fmt.Fprintf(w, "linked %s to %s (%s)\n", key, other, kind) })
+}
+
+type savedOut struct {
+	ID       string `json:"id"`
+	Filename string `json:"filename"`
+	Path     string `json:"path"`
+	Size     int64  `json:"size"`
+}
+
+func (j *jiraRun) download(args []string) error {
+	flags := j.flags("attachment download")
+	folder := flags.String("to", ".", "the folder to save into")
+	positional, err := j.parse(flags, args, "attachment download <key> [<id or file name>...] [--to <folder>]",
+		func(n int) bool { return n >= 1 })
+	if err != nil {
+		return err
+	}
+	key, wanted := positional[0], positional[1:]
+	issue, response, err := j.client.Issue.Get(key, &jira.GetQueryOptions{Fields: "attachment"})
+	if err != nil {
+		return jiraFailure(response, err)
+	}
+	var all []*jira.Attachment
+	if issue.Fields != nil {
+		all = issue.Fields.Attachments
+	}
+	chosen := all
+	if len(wanted) > 0 {
+		chosen = nil
+		for _, name := range wanted {
+			index := slices.IndexFunc(all, func(a *jira.Attachment) bool { return a.ID == name || a.Filename == name })
+			if index < 0 {
+				return fmt.Errorf("%s has no attachment with the id or file name %q", key, name)
+			}
+			chosen = append(chosen, all[index])
+		}
+	}
+	if len(chosen) == 0 {
+		return fmt.Errorf("%s has no attachments", key)
+	}
+	names := map[string]string{}
+	for _, attachment := range chosen {
+		name := filepath.Base(attachment.Filename)
+		if name == "." || name == ".." || name == "/" {
+			return fmt.Errorf("attachment %s has a file name that cannot be saved: %q", attachment.ID, attachment.Filename)
+		}
+		if other, taken := names[name]; taken && other != attachment.ID {
+			return fmt.Errorf("attachments %s and %s are both named %q: download them one at a time, by id, into different folders",
+				other, attachment.ID, name)
+		}
+		names[name] = attachment.ID
+	}
+	var saved []savedOut
+	for _, attachment := range chosen {
+		path := filepath.Join(*folder, filepath.Base(attachment.Filename))
+		size, err := j.save(attachment, path)
+		if err != nil {
+			return err
+		}
+		saved = append(saved, savedOut{ID: attachment.ID, Filename: attachment.Filename, Path: path, Size: size})
+	}
+	return j.print(saved, func(w *tabwriter.Writer) {
+		for _, file := range saved {
+			fmt.Fprintf(w, "saved %s (%d bytes)\n", file.Path, file.Size)
+		}
+	})
+}
+
+func (j *jiraRun) save(attachment *jira.Attachment, path string) (int64, error) {
+	link, err := url.Parse(attachment.Content)
+	if err != nil || !forward.Covers(j.base, link.Host, link.EscapedPath()) || link.Scheme != "https" {
+		return 0, fmt.Errorf("the link of attachment %s, %q, is not under --url %s", attachment.ID, attachment.Content, j.base)
+	}
+	request, err := http.NewRequest(http.MethodGet, attachment.Content, nil)
+	if err != nil {
+		return 0, err
+	}
+	response, err := j.web.Do(request)
+	if err != nil {
+		return 0, jiraFailure(nil, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return 0, jiraFailure(&jira.Response{Response: response}, nil)
+	}
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if err != nil {
+		return 0, err
+	}
+	size, err := io.Copy(file, response.Body)
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil && size != int64(attachment.Size) {
+		err = fmt.Errorf("attachment %s came with %d bytes, but Jira says it has %d", attachment.ID, size, attachment.Size)
+	}
+	if err != nil {
+		os.Remove(path)
+		return 0, err
+	}
+	return size, nil
+}
+
+func (j *jiraRun) upload(args []string) error {
+	flags := j.flags("attachment upload")
+	positional, err := j.parse(flags, args, "attachment upload <key> <file>...", func(n int) bool { return n >= 2 })
+	if err != nil {
+		return err
+	}
+	key := positional[0]
+	var uploaded []attachmentOut
+	for _, path := range positional[1:] {
+		file, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		added, response, err := j.client.Issue.PostAttachment(key, file, filepath.Base(path))
+		file.Close()
+		if err != nil {
+			return jiraFailure(response, err)
+		}
+		for _, attachment := range *added {
+			uploaded = append(uploaded, attachmentOut{ID: attachment.ID, Filename: attachment.Filename, Size: attachment.Size,
+				MimeType: attachment.MimeType, Created: whenText(attachment.Created), Author: userOf(attachment.Author)})
+		}
+	}
+	return j.print(uploaded, func(w *tabwriter.Writer) {
+		for _, attachment := range uploaded {
+			fmt.Fprintf(w, "uploaded %s to %s as attachment %s (%d bytes)\n", attachment.Filename, key, attachment.ID, attachment.Size)
+		}
+	})
+}
+
+func (j *jiraRun) api(args []string) error {
+	flags := j.flags("api")
+	data := flags.String("data", "", "the JSON body to send")
+	positional, err := j.parse(flags, args, "api <method> <path> [--data <json>]", exactly(2))
+	if err != nil {
+		return err
+	}
+	method, path := strings.ToUpper(positional[0]), positional[1]
+	if !strings.HasPrefix(path, "/") {
+		return fmt.Errorf("the path starts with /, such as /rest/api/2/myself, got %q", path)
+	}
+	var body io.Reader
+	if *data != "" {
+		value, err := text(*data)
+		if err != nil {
+			return err
+		}
+		body = strings.NewReader(value)
+	}
+	request, err := http.NewRequest(method, j.base.String()+path, body)
+	if err != nil {
+		return err
+	}
+	request.Header.Set("Accept", "application/json")
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	response, err := j.web.Do(request)
+	if err != nil {
+		return jiraFailure(nil, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return jiraFailure(&jira.Response{Response: response}, nil)
+	}
+	_, err = io.Copy(os.Stdout, response.Body)
+	return err
+}

@@ -29,7 +29,9 @@ const usage = `foblet lets programs use credentials without being able to read t
   sudo foblet apply                     read /etc/foblet/foblet.toml and wire ssh, git and the service
   sudo foblet module add <file>         install a custom module file, such as a front login
   sudo foblet module rm <name>          remove a custom module
-  foblet module list                    the custom modules
+  foblet module list                    the official and custom modules
+  foblet jira --url <address> <command> use a Jira: search, view, create, edit, comment, transition,
+                                        assign, link, attachments, any API call ("foblet jira" lists them)
   foblet list                           addresses and names of all entries, never a secret
   foblet status                         what is loaded, what is missing, and why
   sudo foblet update                    install the latest release if it is newer, after checking
@@ -53,6 +55,7 @@ func Main(args []string) int {
 		"connect": connect,
 		"apply":   apply,
 		"module":  modules,
+		"jira":    jiraCommand,
 		"list":    list,
 		"status":  status,
 		"update":  update,

@@ -83,6 +83,9 @@ func listModules() error {
 	if err != nil {
 		return err
 	}
+	for _, official := range module.Officials {
+		fmt.Printf("%-12s official, %s\n", official.Name, official.Summary)
+	}
 	for _, found := range installed {
 		fmt.Printf("%-12s %s front login for %s, with the entry %s\n", found.Name, found.Front.Type,
 			strings.Join(found.Front.Hosts, ", "), found.Front.Login)

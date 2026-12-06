@@ -29,6 +29,7 @@ const (
 var logins = map[string]forward.Kind{
 	"basic":  forward.Basic,
 	"bearer": forward.Bearer,
+	"jira":   forward.Jira,
 }
 
 var hopByHop = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
@@ -148,12 +149,10 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 		return route{}, http.StatusBadRequest, fmt.Errorf("%s must look like https://host or https://host/path, got %q", addressHeader, address)
 	}
 	// a login goes only to the address of its own entry
-	basePath := strings.TrimRight(base.EscapedPath(), "/")
-	path := r.URL.EscapedPath()
-	if module.HostKey(base.Host) != module.HostKey(r.Host) || (path != basePath && !strings.HasPrefix(path, basePath+"/")) {
-		return route{}, http.StatusForbidden, fmt.Errorf("the login for %s is not sent to https://%s%s", address, r.Host, path)
+	if !forward.Covers(base, r.Host, r.URL.EscapedPath()) {
+		return route{}, http.StatusForbidden, fmt.Errorf("the login for %s is not sent to https://%s%s", address, r.Host, r.URL.EscapedPath())
 	}
-	if to.front != nil && kind.UsesAuthorization {
+	if to.front != nil && kind.UsesAuthorization(address) {
 		return route{}, http.StatusBadRequest, fmt.Errorf("the module %q puts a front login on %s, which takes the Authorization header, so the login %q cannot be used there",
 			to.front.Name, r.Host, name)
 	}
