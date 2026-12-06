@@ -1,8 +1,7 @@
-package api
+package forward
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/thanostourik/foblet/internal/entry"
 )
@@ -11,21 +10,27 @@ type Send func(*http.Request) (*http.Response, error)
 
 // A Login adds a service's own login to the requests for one address. Each address gets one Login
 // for as long as the service runs, so a Login can keep a session. send adds the front login, if
-// the host has one, and sends the request: a Login that logs in first sends its login with it too.
-// The secrets it returns are blanked out of the answer.
+// the host has one, and sends the request without changing it: a Login that logs in first sends its
+// login with it too. The secrets it returns are blanked out of the answer.
 type Login interface {
 	RoundTrip(r *http.Request, send Send) (response *http.Response, secrets []string, err error)
 }
 
-type NewLogin func(address string, lookup entry.Lookup) Login
-
-func Basic(address string, lookup entry.Lookup) Login {
-	return &tokenLogin{address: address, lookup: lookup}
+// A Kind is one way of logging in. A front login takes the Authorization header, so a Kind that
+// needs that header cannot be used behind one.
+type Kind struct {
+	New               func(address string, lookup entry.Lookup) Login
+	UsesAuthorization bool
 }
 
-func Bearer(address string, lookup entry.Lookup) Login {
-	return &tokenLogin{address: address, lookup: lookup, bearer: true}
-}
+var (
+	Basic = Kind{UsesAuthorization: true, New: func(address string, lookup entry.Lookup) Login {
+		return &tokenLogin{address: address, lookup: lookup}
+	}}
+	Bearer = Kind{UsesAuthorization: true, New: func(address string, lookup entry.Lookup) Login {
+		return &tokenLogin{address: address, lookup: lookup, bearer: true}
+	}}
+)
 
 type tokenLogin struct {
 	address string
@@ -47,17 +52,4 @@ func (l *tokenLogin) RoundTrip(r *http.Request, send Send) (*http.Response, []st
 	}
 	response, err := send(r)
 	return response, secrets, err
-}
-
-// PathSegments reads a path the way the most forgiving servers do: Tomcat drops what follows a ";"
-// in a segment and ignores empty segments, and some take "\" as "/".
-func PathSegments(path string) []string {
-	var segments []string
-	for _, segment := range strings.Split(strings.ReplaceAll(path, "\\", "/"), "/") {
-		segment, _, _ = strings.Cut(segment, ";")
-		if segment != "" && segment != "." {
-			segments = append(segments, segment)
-		}
-	}
-	return segments
 }

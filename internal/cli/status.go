@@ -72,7 +72,7 @@ func status(args []string) error {
 		fmt.Println("  no custom modules")
 	}
 	for _, found := range now.Modules {
-		fmt.Printf("  %-12s %s front login for %s\n", found.Name, found.Type, strings.Join(found.Hosts, ", "))
+		fmt.Printf("  %-12s front login for %s\n", found.Name, strings.Join(found.Hosts, ", "))
 		if found.EntryError != "" {
 			fmt.Printf("  %-12s login entry: %s\n", "", problem(found.EntryError))
 			continue
@@ -85,11 +85,7 @@ func status(args []string) error {
 		fmt.Println("  none configured")
 	}
 	for _, address := range now.Addresses {
-		login := address.Login
-		if address.Git {
-			login += ", used by git"
-		}
-		fmt.Printf("  %-12s %s -> %s (%s)\n", address.Name, address.Local, address.Upstream, login)
+		fmt.Printf("  %-12s %s -> %s (%s)\n", address.Name, address.Local, address.Upstream, address.Login)
 		if address.Error != "" {
 			fmt.Printf("  %-12s %s\n", "", problem("not listening: "+address.Error))
 		}

@@ -40,7 +40,6 @@ type ModuleStatus struct {
 	Name       string
 	Hosts      []string
 	Login      string
-	Type       string
 	EntryFrom  string
 	EntryError string
 }
@@ -77,7 +76,10 @@ func Run() error {
 		return err
 	}
 	s := &service{store: opened}
-	s.api = api.New(map[string]api.NewLogin{"basic": api.Basic, "bearer": api.Bearer}, s.lookup)
+	s.api = api.New(s.lookup, func() api.Settings {
+		now := s.current()
+		return api.Settings{User: now.config.User, UID: now.config.UID, Modules: now.modules}
+	})
 	sshListener, err := listen(config.SSHSocket)
 	if err != nil {
 		return err
@@ -190,7 +192,6 @@ func (s *service) reload() error {
 		}
 	}
 	s.running = next
-	s.api.Set(api.Settings{User: cfg.User, UID: cfg.UID, Modules: modules})
 	return nil
 }
 
@@ -263,7 +264,7 @@ func (s *service) control() *http.Server {
 			status.Passbolt = &sourceStatus
 		}
 		for _, found := range now.modules {
-			moduleStatus := ModuleStatus{Name: found.Name, Hosts: found.Front.Hosts, Login: found.Front.Login, Type: found.Front.Type}
+			moduleStatus := ModuleStatus{Name: found.Name, Hosts: found.Front.Hosts, Login: found.Front.Login}
 			_, from, err := s.lookup(ctx, found.Front.Login)
 			moduleStatus.EntryFrom = from
 			if err != nil {

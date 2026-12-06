@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/thanostourik/foblet/internal/api"
 	"github.com/thanostourik/foblet/internal/config"
 	"github.com/thanostourik/foblet/internal/entry"
+	"github.com/thanostourik/foblet/internal/forward"
 	"github.com/thanostourik/foblet/internal/peer"
 )
 
@@ -27,7 +27,6 @@ type Status struct {
 	Local      string
 	Upstream   string
 	Login      string
-	Git        bool
 	Error      string
 	Entry      string
 	EntryFrom  string
@@ -43,7 +42,7 @@ type Address struct {
 	user       string
 
 	transport http.RoundTripper
-	login     api.Login
+	login     forward.Login
 	server    *http.Server
 	listenMu  sync.Mutex
 	listening map[string]bool
@@ -57,11 +56,11 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 	upstream, _ := url.Parse(cfg.Upstream)
 	a := &Address{name: name, config: cfg, upstream: upstream, lookup: lookup, allowedUID: allowedUID, user: user, listening: map[string]bool{},
 		transport: http.DefaultTransport.(*http.Transport).Clone()}
-	newLogin := api.Basic
+	kind := forward.Basic
 	if cfg.Login == "bearer" {
-		newLogin = api.Bearer
+		kind = forward.Bearer
 	}
-	a.login = newLogin(cfg.LoginKey(), lookup)
+	a.login = kind.New(cfg.LoginKey(), lookup)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(a.upstream)
@@ -112,7 +111,7 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 				return
 			}
 			// for an upstream under a path, ".." would lead out of it, to another service on that host
-			if slices.Contains(api.PathSegments(r.URL.Path), "..") {
+			if slices.Contains(forward.PathSegments(r.URL.Path), "..") {
 				http.Error(w, "foblet: a path with \"..\" is not forwarded", http.StatusBadRequest)
 				return
 			}
@@ -167,9 +166,9 @@ func (a *Address) Stop() {
 func (a *Address) addLogin(r *http.Request) (*http.Response, error) {
 	response, secrets, err := a.login.RoundTrip(r, a.send)
 	if err != nil {
-		return nil, api.HideInError(err, secrets...)
+		return nil, forward.HideInError(err, secrets...)
 	}
-	api.HideSecrets(response, secrets...)
+	forward.HideSecrets(response, secrets...)
 	return response, nil
 }
 
@@ -239,7 +238,7 @@ func (a *Address) Same(cfg config.Address, user string, allowedUID int) bool {
 
 func (a *Address) Status(ctx context.Context) Status {
 	status := Status{Name: a.name, Local: a.config.Local(), Upstream: a.config.Upstream, Login: a.config.Login,
-		Git: a.config.Git, Entry: a.config.LoginKey()}
+		Entry: a.config.LoginKey()}
 	a.listenMu.Lock()
 	if a.listenErr != nil {
 		status.Error = a.listenErr.Error()

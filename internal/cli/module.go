@@ -45,11 +45,7 @@ func addModule(path string) error {
 	if err != nil {
 		return err
 	}
-	others, err := module.LoadExcept(config.ModulesDir, name)
-	if err != nil {
-		return err
-	}
-	if err := module.Check(append(others, added)); err != nil {
+	if _, err := module.Load(config.ModulesDir, added); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(config.ModulesDir, 0o755); err != nil {

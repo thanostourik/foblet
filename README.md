@@ -202,7 +202,7 @@ setting that you take out of the config file is taken off the machine too:
 - `/etc/foblet/signing-key.pub`: the public half of the first key in `[ssh] keys`.
 - `/etc/foblet/gitconfig`: git's settings. It makes git sign with the files above
   (`gpg.format ssh`, `gpg.ssh.program`, `user.signingkey`, and `commit.gpgsign` if
-  `sign_commits` is on), and sends requests for each `git = true` address to its local address
+  `sign_commits` is on), and sends requests for each local address's upstream to the local address
   (`url.<local address>.insteadOf`). One `include` line for this file is added to `/etc/gitconfig`.
 - `/etc/systemd/system/user@<user id>.service.d/foblet.conf`: makes the user's own services start
   after foblet at boot.
@@ -278,11 +278,11 @@ ssh keys   signer at /run/foblet/ssh.sock
   ssh-key      loaded from passbolt, ssh-rsa SHA256:j53aZNMQzIKQli94q8i57AqtCdnUssI9To0OwDe4924
 
 modules    requests at /run/foblet/api.sock
-  signin       basic front login for jira.example.com
+  signin       front login for jira.example.com
                login entry https://jira.example.com/auth-gate: loaded from passbolt
 
 addresses
-  gitlab       http://127.0.0.1:7412 -> https://gitlab.example.com (basic, used by git)
+  gitlab       http://127.0.0.1:7412 -> https://gitlab.example.com (basic)
                login entry https://gitlab.example.com: loaded from store
 ```
 
@@ -355,8 +355,8 @@ account was deleted, foblet drops what it fetched.
   HTTPS. Two headers name the service login: `Foblet-Login` (`basic` or `bearer`, or a login that a
   module adds) and `Foblet-Address`, the address of the entry. The login goes only to paths under
   that address. A host behind a front login gets the front login too, and a request with neither
-  login is refused. foblet drops any login header and cookie the caller sends, never passes the
-  service's `Set-Cookie` or trailers back, does not forward `TRACE`, `CONNECT`, a protocol upgrade
+  login is refused. foblet drops any login header, cookie and `Foblet-` header the caller sends,
+  never passes the service's `Set-Cookie`, trailers or 1xx answers back, does not forward `TRACE`, `CONNECT`, a protocol upgrade
   or a path with `..` in it, and replaces a login that the service sends back with `x` characters.
   It does not follow redirects. By hand, with `curl`:
 
