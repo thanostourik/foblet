@@ -10,13 +10,32 @@ import (
 // a shorter secret could also be ordinary data, such as a few bytes of a git pack
 const shortestHidden = 8
 
-func HideSecrets(response *http.Response, secrets ...string) {
+func hidden(secrets []string) [][]byte {
 	var hidden [][]byte
 	for _, secret := range secrets {
 		if len(secret) >= shortestHidden {
 			hidden = append(hidden, []byte(secret))
 		}
 	}
+	return hidden
+}
+
+// HideInError blanks the logins out of an error, which can quote what the service sent.
+func HideInError(err error, secrets ...string) error {
+	return hiddenError{err: err, secrets: hidden(secrets)}
+}
+
+type hiddenError struct {
+	err     error
+	secrets [][]byte
+}
+
+func (h hiddenError) Error() string { return string(blank([]byte(h.err.Error()), h.secrets)) }
+
+func (h hiddenError) Unwrap() error { return h.err }
+
+func HideSecrets(response *http.Response, secrets ...string) {
+	hidden := hidden(secrets)
 	// a 101 answer's body is the connection itself, which the proxy needs as it is
 	if len(hidden) == 0 || response.StatusCode == http.StatusSwitchingProtocols {
 		return

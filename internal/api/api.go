@@ -181,6 +181,10 @@ func (s *Server) route(r *http.Request) (forward, int, error) {
 	if module.HostKey(base.Host) != module.HostKey(r.Host) || (path != basePath && !strings.HasPrefix(path, basePath+"/")) {
 		return forward{}, http.StatusForbidden, fmt.Errorf("the login for %s is not sent to https://%s%s", address, r.Host, path)
 	}
+	// only addresses with an entry get a login kept for them, so callers cannot grow that list
+	if _, _, err := s.lookup(r.Context(), address); err != nil {
+		return forward{}, http.StatusBadGateway, err
+	}
 	to.loginName, to.login = name, s.loginFor(name, newLogin, entry.Normalize(address))
 	return to, 0, nil
 }
@@ -206,6 +210,10 @@ func (s *Server) loginFor(name string, newLogin NewLogin, address string) Login 
 
 func (s *Server) addLogins(r *http.Request) (*http.Response, error) {
 	to := r.Context().Value(forwardKey{}).(forward)
+	// The proxy puts a hook into the context that passes 1xx answers, such as 103 Early Hints, to
+	// the caller before anything can blank the login out of them. The request keeps only the
+	// context's end.
+	r = r.WithContext(withoutValues{r.Context()})
 	var secrets []string
 	send := s.send
 	if to.front != nil {
@@ -234,11 +242,17 @@ func (s *Server) addLogins(r *http.Request) (*http.Response, error) {
 		secrets = append(secrets, own...)
 	}
 	if err != nil {
-		return nil, err
+		return nil, HideInError(err, secrets...)
 	}
 	HideSecrets(response, secrets...)
 	return response, nil
 }
+
+type withoutValues struct {
+	context.Context
+}
+
+func (withoutValues) Value(any) any { return nil }
 
 func (s *Server) send(r *http.Request) (*http.Response, error) {
 	response, err := s.transport.RoundTrip(r)
