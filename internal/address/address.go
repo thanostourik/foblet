@@ -167,7 +167,7 @@ func (a *Address) Stop() {
 func (a *Address) addLogin(r *http.Request) (*http.Response, error) {
 	response, secrets, err := a.login.RoundTrip(r, a.send)
 	if err != nil {
-		return nil, err
+		return nil, api.HideInError(err, secrets...)
 	}
 	api.HideSecrets(response, secrets...)
 	return response, nil

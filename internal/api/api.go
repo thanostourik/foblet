@@ -138,7 +138,7 @@ func (s *Server) route(r *http.Request) (forward, int, error) {
 		return forward{}, http.StatusMethodNotAllowed, fmt.Errorf("%s is not forwarded", r.Method)
 	}
 	// an upgraded connection is passed on as it is, and the login would no longer be blanked out of it
-	if r.Header.Get("Upgrade") != "" {
+	if len(r.Header.Values("Upgrade")) > 0 {
 		return forward{}, http.StatusBadRequest, errors.New("a protocol upgrade is not forwarded")
 	}
 	if r.URL.Host != "" || r.URL.Opaque != "" {

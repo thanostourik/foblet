@@ -65,7 +65,7 @@ func install(args []string) error {
 		return err
 	}
 	// before the program is replaced: a running service whose config this version refuses would not start again
-	if _, err := os.Stat(config.Path); err == nil {
+	if _, err := os.Stat(config.Path); !errors.Is(err, fs.ErrNotExist) {
 		if _, err := config.Load(); err != nil {
 			return err
 		}
