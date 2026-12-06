@@ -42,8 +42,9 @@ const jiraUsage = `usage: foblet jira --url <jira address> [--json] <command>
   api <method> <path> [--data <json>]
                                     any other Jira call, such as: api GET /rest/api/2/myself
 
-A --description, comment text or --data given as "-" is read from standard input. The <value> of --field is JSON, such as
-5, "text" or ["a","b"], and a value that is not JSON is taken as text.
+A --description, a comment's text or --data given as "-" is read from standard input. Put --
+before a text or file name that starts with "-". The <value> of --field is JSON, such as 5,
+"text" or ["a","b"], and a value that is not JSON is taken as text.
 
 --json prints JSON instead of plain text. Self-hosted Jira logs in with a session, with the
 username and secret of the entry for --url. Jira Cloud (*.atlassian.net) takes the entry's username
@@ -195,10 +196,17 @@ func (u *userOut) String() string {
 	if u == nil {
 		return "-"
 	}
-	if id := u.Name + u.AccountID; id != "" {
-		return u.DisplayName + " (" + id + ")"
+	id := u.Name
+	if id == "" {
+		id = u.AccountID
 	}
-	return u.DisplayName
+	switch {
+	case id == "":
+		return u.DisplayName
+	case u.DisplayName == "":
+		return id
+	}
+	return u.DisplayName + " (" + id + ")"
 }
 
 func named[T any](value *T, name func(*T) string) string {
@@ -922,6 +930,9 @@ func (j *jiraRun) attach(key, path string) ([]uploaded, error) {
 	info, err := file.Stat()
 	if err != nil {
 		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file", path)
 	}
 	var head bytes.Buffer
 	form := multipart.NewWriter(&head)

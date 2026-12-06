@@ -24,11 +24,15 @@ func parse(flags *flag.FlagSet, args []string) ([]string, error) {
 		if err := flags.Parse(args); err != nil {
 			return nil, errReported
 		}
-		if flags.NArg() == 0 {
+		rest := flags.Args()
+		if consumed := args[:len(args)-len(rest)]; len(consumed) > 0 && consumed[len(consumed)-1] == "--" {
+			return append(positional, rest...), nil
+		}
+		if len(rest) == 0 {
 			return positional, nil
 		}
-		positional = append(positional, flags.Arg(0))
-		args = flags.Args()[1:]
+		positional = append(positional, rest[0])
+		args = rest[1:]
 	}
 }
 

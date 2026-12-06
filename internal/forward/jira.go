@@ -170,6 +170,10 @@ func (j *jiraSession) ensureSession(ctx context.Context, using entry.Entry, ende
 	defer cancel()
 	cookies, err := j.login(loginCtx, using, send)
 	if err != nil {
+		// the ended session's cookies would still be sent, past the pause of a refused login
+		j.mu.Lock()
+		j.session.cookies = nil
+		j.mu.Unlock()
 		return 0, err
 	}
 	j.mu.Lock()

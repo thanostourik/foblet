@@ -280,10 +280,11 @@ foblet jira --url https://jira.example.com search 'assignee = currentUser() AND 
 | `attachment upload <key> <file>...` | adds files to the issue |
 | `api <method> <path> [--data <json>]` | any other Jira call, such as `api GET /rest/api/2/myself`; prints Jira's answer as it is |
 
-- A `--description`, a comment's text or `--data` given as `-` is read from standard input. The value of `--field` is JSON,
+- A `--description`, a comment's text or `--data` given as `-` is read from standard input. Put
+  `--` before a text or file name that starts with `-`. The value of `--field` is JSON,
   such as `5`, `"text"` or `["a","b"]`; a value that is not JSON is taken as text.
 - Output is plain text, or JSON with `--json`. The JSON has the same fields for both kinds of
-  Jira; `view --json` adds every other field Jira sent, when it is not empty, under `fields`.
+  Jira; `view --json` adds every other field Jira sent, when it is not null, under `fields`.
 - Issues are read and written through Jira's API version 2, which takes descriptions and comments
   as plain text (Jira's wiki markup).
 - **Self-hosted Jira** logs in with a session, from the entry's username and password. The session
