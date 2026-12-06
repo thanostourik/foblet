@@ -42,7 +42,7 @@ cleanup() {
 
 stored() { box root sh -c "cat $entries/*.json" > "$EVIDENCE/stored.json"; }
 b64() { printf '%s' "$1" | base64 -w0; }
-call() { box dev curl -s -o "$EVIDENCE/call-body.txt" -w '%{http_code}' --unix-socket /run/foblet/api.sock -H 'Foblet-Login: basic' -H "Foblet-Address: $1" "http://${1#https://}/"; }
+call() { box dev curl -s -o /dev/null -w '%{http_code}' --unix-socket /run/foblet/api.sock -H 'Foblet-Login: basic' -H "Foblet-Address: $1" "http://${1#https://}/"; }
 sent() { stub requests "$1" | jq -r '.[-1].headers.Authorization[0]'; }
 
 step "Start box" "A fresh box boots and foblet installs, with an empty store."

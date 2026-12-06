@@ -161,3 +161,32 @@ request: `stub requests <host>`.
 - The run lives in the Docker of the session that ran `bin/verify up`. On TourikOS each T3 thread, delegated ones too,
   has its own Docker: start recorders as subagents of that same session (Claude Code's `Agent` tool), never as
   `delegate_task` threads, which see an empty Docker.
+- `curl -o` inside `box` writes into the box, not to `$EVIDENCE` (curl then fails with exit 23). Capture stdout on the
+  host instead: `out=$(box dev curl -sS -w '\n%{http_code}' ...)`, code `${out##*$'\n'}`, body `${out%$'\n'*}`. Use `-sS`
+  so foblet's error shows.
+- A box has no sudo, python3, nc, ip, iptables or nss-systemd. Blockers: `box root systemd-run -q --unit=<name> openssl
+  s_server -accept 127.0.0.1:<port> ...` (start it before `foblet apply` takes the port), or perl. Directory-service users
+  are faked with an `id` shim in `/usr/local/sbin` that answers `-u <name>`; a uid with no passwd entry runs through
+  `setpriv --reuid`. A terminal is `bin/box-tty` or `box root script -qefc "<command>" /dev/null` with answers piped in.
+- `/etc/hosts` in a box is a bind mount: `sed -i` fails; rewrite it with `grep -v ... > /tmp/h; cat /tmp/h > /etc/hosts`.
+  A hosts change does not break a connection that is already open (entries-passbolt-sync uses a perl relay it kills).
+- Stub details: the echo host masks `Authorization` in its reply, so read what it got with `stub requests <host>`;
+  recorded `path` includes the query (match with `startswith`); attachment ids are global to all hosts (read them from
+  `upload --json`); an `h1-*` host speaks only HTTP/1.1; never loop big bodies at it.
+- A Jira session younger than `youngSession` (2 s) is not renewed on a 401: let it age before `stub end-sessions`.
+- `jira-entry` sets one user; for `assign`, call `stub jira <host> '{"users":{...},"assignable":[...]}'` after it.
+- `jira api` takes only paths starting with `/`; reach another host through `/stub/redirect?to=...`.
+- Passbolt account emails in recipes carry `$(date +%s)`. `cleanup` deletes the user, but its
+  `$VERIFY_RUN_DIR/data/passbolt/<email>.key` stays: never guard `passbolt user` on that file.
+- After a Passbolt account is deleted, `foblet status` shows `0 entries` and `PROBLEM: the last fetch failed`.
+- `systemctl stop foblet` removes `/run/foblet`; failed starts retry every 2 s (`Restart=on-failure`), so stop the unit
+  after each failed start.
+- A function passed to `wait_for` sets `rc` itself (`foblet status || rc=$?`): `wait_for` discards the exit status.
+- `Foblet-Address` must cover the request's Host or the api answers 403 before it checks the front login.
+- `box root bash -s` writing to a connection the server closed dies of SIGPIPE: start the script with `trap "" PIPE`.
+- A recipe's `cleanup` that runs `box rm` is defined before `box up`, so a failed start still removes the box.
+- `git config --system --get` does not follow includes: add `--includes` to read foblet's gitconfig. Root `git` in the
+  stub needs `-c safe.directory=\*`.
+- `release publish <tag> --says <version>` reuses an earlier build. The box's release files are in
+  `$VERIFY_RUN_DIR/data/github/<box ip>/` and can be edited (remove one for a 404, re-sign `SHA256SUMS` with
+  `.cache/release-key/private.pem`).

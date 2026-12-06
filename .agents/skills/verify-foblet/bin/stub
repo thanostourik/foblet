@@ -9,7 +9,7 @@
 #   stub requests <host>               every request the host received (time, from, method, path, headers, body), as JSON
 #   stub forget <host>                 drop the host's Jira and its requests
 #   stub git-host <host> basic <user>:<password> | bearer <token>    git over HTTPS on <host> takes this login
-#   stub git-repo <host> <repo>        a bare repo <repo>.git on <host>, with one commit on main holding README.md
+#   stub git-repo <host> <repo>        a fresh bare repo <repo>.git on <host> (replaces one left by a run before), with one commit on main holding README.md
 #   stub ssh-key <public key line>     let that key log in as git@<stub> over SSH (git-shell)
 #   stub ssh-repo <repo>               a bare repo /home/git/<repo>.git, with one commit on main
 #   stub sh <command>                  run a shell command in the stub container
@@ -29,7 +29,7 @@ admin() {
   printf '%s' "${out%$'\n'*}"
 }
 seed() {
-  docker exec -i "$VERIFY_STUB" sh -c "set -e; git init -q --bare -b main '$1'; t=\$(mktemp -d); git clone -q '$1' \$t 2> /dev/null;
+  docker exec -i "$VERIFY_STUB" sh -c "set -e; rm -rf '$1'; git init -q --bare -b main '$1'; t=\$(mktemp -d); git clone -q '$1' \$t 2> /dev/null;
     cd \$t; echo '# $2' > README.md; git add README.md; git -c user.name=verify -c user.email=verify@example.com commit -q -m 'first commit';
     git push -q origin HEAD:main; rm -rf \$t; chown -R ${3:-root} '$1'"
 }

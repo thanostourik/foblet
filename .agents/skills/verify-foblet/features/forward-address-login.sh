@@ -120,13 +120,15 @@ grep -q -x "https://$g/$repo.git" "$EVIDENCE/remote-url.txt"
 box dev test -f /tmp/verify-login-clone/README.md
 
 step "Unreachable upstream" "An upstream whose port nothing listens on is answered 502 with foblet's could-not-reach message naming the host."
-code=$(box dev curl -s -o "$EVIDENCE/down.txt" -w '%{http_code}' http://127.0.0.1:7425/x)
-test "$code" = 502
+out=$(box dev curl -s -w '\n%{http_code}' http://127.0.0.1:7425/x)
+printf '%s\n' "${out%$'\n'*}" > "$EVIDENCE/down.txt"
+test "${out##*$'\n'}" = 502
 grep -q "^foblet: could not reach $down:8443" "$EVIDENCE/down.txt"
 
 step "Missing entry" "An address with no entry for its upstream is answered 502 with foblet's no-entry message, and the stub gets no request."
-code=$(box dev curl -s -o "$EVIDENCE/none.txt" -w '%{http_code}' http://127.0.0.1:7426/x)
-test "$code" = 502
+out=$(box dev curl -s -w '\n%{http_code}' http://127.0.0.1:7426/x)
+printf '%s\n' "${out%$'\n'*}" > "$EVIDENCE/none.txt"
+test "${out##*$'\n'}" = 502
 grep -q -F "foblet: no entry for \"https://$none\" in the store, and Passbolt is not connected" "$EVIDENCE/none.txt"
 test "$(stub requests "$none" | jq length)" -eq 0
 

@@ -91,12 +91,13 @@ if [[ -n "$fresh_passbolt" ]] || ! running "$prefix-passbolt"; then
 fi
 
 passbolt_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$prefix-passbolt")
-stub_version=$tools_hash-$(sha256sum "$VERIFY_SKILL/tools/box/Dockerfile" | cut -c 1-8)-$passbolt_ip
+stub_memory=256m
+stub_version=$tools_hash-$stub_memory-$(sha256sum "$VERIFY_SKILL/tools/box/Dockerfile" | cut -c 1-8)-$passbolt_ip
 if [[ "$(docker inspect -f '{{index .Config.Labels "verify-foblet.stub"}}' "$prefix-stub" 2> /dev/null)" != "$stub_version" ]] || ! running "$prefix-stub"; then
   docker rm -f "$prefix-stub" > /dev/null 2>&1 || true
   record container "$prefix-stub"
   docker run -d --name "$prefix-stub" --label "$label" --label "verify-foblet.stub=$stub_version" --network "$network" -e "PASSBOLT_IP=$passbolt_ip" \
-    --memory 256m -v "$tools:/tools:ro" -v "$run/certs:/certs:ro" -v "$run/data:/data" \
+    --memory "$stub_memory" -v "$tools:/tools:ro" -v "$run/certs:/certs:ro" -v "$run/data:/data" \
     --entrypoint /tools/stub-start.sh "$image" > /dev/null
 fi
 stub_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$prefix-stub")
