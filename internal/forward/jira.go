@@ -131,12 +131,13 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 			response.Body.Close()
 			return nil, secrets, err
 		}
+		if renewed != generation && !replayable {
+			response.Body.Close()
+			return nil, secrets, errResend
+		}
 		if renewed != generation {
 			io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 			response.Body.Close()
-			if !replayable {
-				return nil, secrets, errResend
-			}
 			response, generation, sent, err = j.send(r, using, body, replayable, send)
 			secrets = append(secrets, sent...)
 			if err != nil {
@@ -149,7 +150,7 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 			return nil, secrets, errAnonymous
 		}
 	}
-	j.keepCookies(response, generation)
+	j.afterAnswer(response, generation)
 	for _, cookie := range response.Cookies() {
 		if cookie.Name != jiraXSRFCookie {
 			secrets = append(secrets, cookie.Value)
@@ -176,9 +177,9 @@ func (j *jiraSession) ensureSession(ctx context.Context, using entry.Entry, ende
 	j.entry.mu.Lock()
 	defer j.entry.mu.Unlock()
 	j.mu.Lock()
-	current := j.session
+	current, loggedIn := j.session, len(j.session.cookies) > 0
 	j.mu.Unlock()
-	if len(current.cookies) > 0 && current.madeWith == using {
+	if loggedIn && current.madeWith == using {
 		// callers that saw the same session end share one new login
 		if current.generation != ended || time.Since(current.since) < youngSession {
 			return current.generation, nil
@@ -311,11 +312,18 @@ func (j *jiraSession) send(r *http.Request, using entry.Entry, body []byte, repl
 	return response, generation, secrets, err
 }
 
-func (j *jiraSession) keepCookies(response *http.Response, sentWith int) {
+func (j *jiraSession) afterAnswer(response *http.Response, sentWith int) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	// an answer to a request of an older session, or of an ended one, carries cookies of that one
-	if j.session.generation != sentWith || len(j.session.cookies) == 0 || sessionEnded(response) {
+	// an answer to a request of an older session carries cookies of that one
+	if j.session.generation != sentWith || len(j.session.cookies) == 0 {
+		return
+	}
+	if sessionEnded(response) {
+		// such as a write Jira took as a visitor's: the next request logs in before it is sent
+		if time.Since(j.session.since) >= youngSession {
+			j.session.cookies = nil
+		}
 		return
 	}
 	for _, cookie := range response.Cookies() {
