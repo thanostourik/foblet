@@ -52,7 +52,7 @@ openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sig
   chmod +x foblet-linux-$arch &&
   test "$(./foblet-linux-$arch version)" = "$tag" &&
   sudo ./foblet-linux-$arch install --user thanos ||
-  echo "foblet was not installed: see the lines above"
+  { echo "foblet was not installed: see the lines above"; false; }
 ```
 
 `install` runs only when every check passed, the same checks `sudo foblet update` makes: `openssl`

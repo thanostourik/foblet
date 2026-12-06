@@ -71,10 +71,6 @@ func install(args []string) error {
 	if err != nil {
 		return err
 	}
-	programChanged, err := writeFile(binaryPath, string(program), 0o755)
-	if err != nil {
-		return err
-	}
 	serviceUser, err := user.Lookup(config.ServiceUser)
 	if err != nil {
 		if err := run("useradd", "--system", "--user-group", "--home-dir", config.StoreDir, "--no-create-home",
@@ -102,6 +98,10 @@ func install(args []string) error {
 		}
 	}
 	if _, err := config.Load(); err != nil {
+		return err
+	}
+	programChanged, err := writeFile(binaryPath, string(program), 0o755)
+	if err != nil {
 		return err
 	}
 	unitChanged, err := writeFile(unitPath, unit, 0o644)
