@@ -32,10 +32,40 @@ credential itself. It starts at boot, so everything works after a reboot with no
 
 ## Install
 
-foblet needs a Linux with systemd. `ssh` needs OpenSSH, and the git parts need git.
+foblet needs a Linux with systemd, on amd64 or arm64. `ssh` needs OpenSSH, and the git parts need
+git.
 
-Build it with Go 1.26.10 or newer. An older Go, from 1.21 on, downloads the right version by itself
-during the build:
+Download the latest release into an empty folder and check it before you run it. The check needs
+`curl` and `openssl`:
+
+```sh
+mkdir foblet-download && cd foblet-download
+arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+base=https://github.com/thanostourik/foblet/releases/latest/download
+curl -fsSL --remote-name-all "$base/foblet-linux-$arch" "$base/SHA256SUMS" "$base/SHA256SUMS.sig" \
+  https://raw.githubusercontent.com/thanostourik/foblet/main/internal/cli/release-key.pem
+openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
+sha256sum --check --ignore-missing SHA256SUMS
+chmod +x foblet-linux-$arch
+```
+
+`openssl` must print `Signature Verified Successfully` and `sha256sum` must print
+`foblet-linux-amd64: OK` (or `arm64`). If either says anything else, delete the folder and do not run
+the file. `release-key.pem` is the public key that every release is signed with.
+
+Install it, naming the user who may use the credentials:
+
+```sh
+sudo ./foblet-linux-$arch install --user thanos
+```
+
+This copies the program to `/usr/local/bin/foblet`, creates the `foblet` user, the store and
+`/etc/foblet/foblet.toml`, and starts `foblet.service`, which also starts at every boot. Without
+`--user`, the user who ran `sudo` is used. The downloaded folder can be deleted afterwards. Later
+versions come with `sudo foblet update`.
+
+To build it yourself instead, use Go 1.26.10 or newer (an older Go, from 1.21 on, downloads the
+right version by itself), then run the result's `install` the same way:
 
 ```sh
 git clone git@github.com:thanostourik/foblet.git
@@ -43,16 +73,8 @@ cd foblet
 go build -o foblet .
 ```
 
-Install it, naming the user who may use the credentials:
-
-```sh
-sudo ./foblet install --user thanos
-```
-
-This copies the program to `/usr/local/bin/foblet`, creates the `foblet` user, the store and
-`/etc/foblet/foblet.toml`, and starts `foblet.service`, which also starts at every boot. Without
-`--user`, the user who ran `sudo` is used. To update foblet, build the new version and run its
-`install` again.
+A build of your own says `dev` as its version, and `sudo foblet update` replaces it with the latest
+release.
 
 `install` and `apply` print nothing when they succeed, and running them again changes nothing. An
 existing `/etc/foblet/foblet.toml` is never touched.
@@ -243,6 +265,26 @@ addresses
 
 `list` and `status` work for the configured user and for root.
 
+### `sudo foblet update`
+
+Asks GitHub for the latest release. When it is newer than the installed foblet, it downloads
+`SHA256SUMS`, `SHA256SUMS.sig` and the program for this machine, and checks, in this order:
+
+1. the signature of `SHA256SUMS`, with the public key built into the installed foblet;
+2. the program's checksum in `SHA256SUMS`;
+3. that the program runs here and says it is the version of the release.
+
+Then it runs the new program's `install`, which puts it in place and restarts the service, and
+prints `foblet updated from v0.1.0 to v0.2.0`. If any check fails, it says which one and changes
+nothing: the installed foblet keeps running. When foblet is already the latest, it prints nothing
+and changes nothing. A release older than the installed foblet is never installed.
+
+Nothing updates foblet by itself. Run this by hand when you want a new version.
+
+### `foblet version`
+
+Prints the version of this foblet, such as `v0.1.0`, or `dev` for a build of your own.
+
 ## How entries map to Passbolt items
 
 foblet reads every item the connected account can see, of Passbolt's older and newer item types.
@@ -320,6 +362,81 @@ sudo systemctl daemon-reload
 ```
 
 Then delete the `[include]` lines for `/etc/foblet/gitconfig` from `/etc/gitconfig`.
+
+## Releases
+
+For the maintainer. A tag such as `v0.1.0` starts the release workflow
+(`.github/workflows/release.yml`). It builds foblet for Linux amd64 and arm64, writes the
+checksums of both to `SHA256SUMS`, signs that file with the release key into `SHA256SUMS.sig`, and
+publishes all four files as the GitHub release of that tag.
+
+### Make the release key (once)
+
+The release key is an Ed25519 key pair. Its private half signs releases and is only in GitHub and in
+Passbolt. Its public half is `internal/cli/release-key.pem`, built into every foblet. Make it on
+your own computer, not on a machine where agents work:
+
+1. Make the pair in an empty folder:
+
+   ```sh
+   mkdir ~/foblet-key && cd ~/foblet-key
+   umask 077
+   openssl genpkey -algorithm ed25519 -out foblet-release-signing-key.pem
+   openssl pkey -in foblet-release-signing-key.pem -pubout -out release-key.pem
+   cat foblet-release-signing-key.pem
+   ```
+
+   The last command shows the private key: three lines, from `-----BEGIN PRIVATE KEY-----` to
+   `-----END PRIVATE KEY-----`. You copy it twice below.
+2. Back it up in Passbolt: **Create**, **New password**. Name: `foblet release signing key`. Leave
+   URI, username and password empty. Paste the three lines into the description (the encrypted
+   one, called note in newer Passbolt). Save.
+3. Make the `release` environment on GitHub: open
+   `https://github.com/thanostourik/foblet/settings/environments`, click **New environment**, name
+   it `release`, click **Configure environment**. On that page:
+   - **Required reviewers:** tick it, type `thanostourik`, pick it, leave **Prevent self-review**
+     unticked, click **Save protection rules**. Every release then waits for your approval.
+   - **Deployment branches and tags:** pick **Selected branches and tags**, click **Add deployment
+     branch or tag rule**, pick **Ref type: Tag**, type `v*`, click **Add rule**. Only a version
+     tag can use the key.
+   - **Environment secrets:** click **Add environment secret**. Name: `RELEASE_SIGNING_KEY`. Value:
+     paste the three lines. Click **Add secret**.
+4. Put the public half into foblet: copy `release-key.pem` over `internal/cli/release-key.pem` in a
+   branch, commit, open a pull request and merge it. An agent may do this step for you: the public
+   half is not a secret. Give it the content of `release-key.pem`, never the other file.
+5. Delete the private key from your computer once Passbolt and GitHub have it:
+   `shred -u ~/foblet-key/foblet-release-signing-key.pem`.
+
+### Make a release
+
+```sh
+git checkout main && git pull
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+Then open the run under **Actions**, click **Review deployments**, tick `release` and click
+**Approve and deploy**. When it ends, the release has four files: `foblet-linux-amd64`,
+`foblet-linux-arm64`, `SHA256SUMS` and `SHA256SUMS.sig`.
+
+A version is `vX.Y.Z`, or `vX.Y.Z-rc.N` for a release candidate. The workflow refuses any other
+tag. A candidate comes before its release: `v0.1.0-rc.2` is older than `v0.1.0`. Every tag makes
+an ordinary release, so a candidate is what `sudo foblet update` and a first install take while it
+is the latest.
+
+### Replace the key
+
+1. Make a new pair as above, and put its public half into `internal/cli/release-key.pem` through a
+   pull request.
+2. Tag a release while `RELEASE_SIGNING_KEY` still holds the old key. Machines check it with the
+   key they have and install it, and from then on they check with the new one.
+3. Put the new private key into `RELEASE_SIGNING_KEY` and Passbolt, and tag the next release soon:
+   until then, a first install fails its check, because the README takes the new public key from
+   `main`.
+
+The signature protects against a release file that was replaced on GitHub and a download that was
+changed on the way. It does not protect against someone who controls the GitHub account and can
+approve a release.
 
 ## Limits
 

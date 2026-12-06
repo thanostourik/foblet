@@ -39,13 +39,13 @@ jobs:
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
         run: |
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "::error::The release environment has no secret RELEASE_SIGNING_KEY"
+            exit 1
+          fi
           key="$RUNNER_TEMP/release-signing-key"
           trap 'rm -f "$key"' EXIT
           (umask 077 && printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key")
-          if ! openssl pkey -in "$key" -pubout | cmp -s - internal/cli/release-key.pem; then
-            echo "::error::The secret RELEASE_SIGNING_KEY is missing or does not match internal/cli/release-key.pem"
-            exit 1
-          fi
           openssl pkeyutl -sign -rawin -inkey "$key" -in dist/SHA256SUMS -out dist/SHA256SUMS.sig
 
       - name: Publish
