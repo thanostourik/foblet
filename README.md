@@ -355,9 +355,9 @@ account was deleted, foblet drops what it fetched.
   module adds) and `Foblet-Address`, the address of the entry. The login goes only to paths under
   that address. A host behind a front login gets the front login too, and a request with neither
   login is refused. foblet drops any login header and cookie the caller sends, never passes the
-  service's `Set-Cookie` back, does not forward `TRACE` and `CONNECT` or a path with `..` in it,
-  and replaces a login that the service sends back with `x` characters. It does not follow
-  redirects. By hand, with `curl`:
+  service's `Set-Cookie` or trailers back, does not forward `TRACE`, `CONNECT`, a protocol upgrade
+  or a path with `..` in it, and replaces a login that the service sends back with `x` characters.
+  It does not follow redirects. By hand, with `curl`:
 
   ```sh
   curl --unix-socket /run/foblet/api.sock -H 'Foblet-Login: bearer' \
