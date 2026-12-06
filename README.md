@@ -390,12 +390,13 @@ your own computer, not on a machine where agents work:
 
    The last command shows the private key: three lines, from `-----BEGIN PRIVATE KEY-----` to
    `-----END PRIVATE KEY-----`. You copy it twice below.
-2. Back it up in Passbolt: **Create**, **New password**. Name: `foblet release signing key`. Leave
-   URI, username and password empty. Paste the three lines into the description (the encrypted
-   one, called note in newer Passbolt). Save. foblet fetches every item its Passbolt account can
-   see, so on each machine connected to this account the key also sits in the memory of
-   `foblet.service`, where root can read it (on the desktop, the `docker` group too). If that is
-   too much, keep the backup in a Passbolt account that no foblet connects to.
+2. Back it up in Passbolt, signed in to a Passbolt account that no foblet connects to, such as
+   the admin account: foblet fetches every item its account can see, so an item there would sit
+   in the memory of `foblet.service` on every machine connected to that account, where root can
+   read it (on the desktop, the `docker` group too). Do not share the item with the account foblet
+   uses. **Create**, **New password**. Name: `foblet release signing key`. Leave URI, username and
+   password empty. Paste the three lines into the description (the encrypted one, called note in
+   newer Passbolt). Save.
 3. Make the `release` environment on GitHub: open
    `https://github.com/thanostourik/foblet/settings/environments`, click **New environment**, name
    it `release`, click **Configure environment**. On that page:
