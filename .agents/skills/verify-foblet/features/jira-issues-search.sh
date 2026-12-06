@@ -18,7 +18,7 @@
 # expects: search refuses a --max below 1 (jira.go: search) -> Refuse bad search
 # expects: search without exactly one query prints its usage (jira.go: search) -> Refuse bad search
 # expects: a query Jira refuses prints Jira's own message (jira.go: search, jira.go: searchServer) -> Refuse bad search
-# expects: a Cloud search that Jira answers with more issues than --max asked for is cut at --max (jira.go: searchCloud) -> not driven: the run's Jira Cloud stub never answers more issues than maxResults asks for, as the real Jira does not either
+# expects: a Cloud search that Jira answers with more issues than --max asked for is cut at --max (jira.go: searchCloud) -> Cloud oversized page
 
 host=jira-jira-issues-search.example.com
 cloud=jira-issues-search.atlassian.net
@@ -89,6 +89,15 @@ jirac search 'key = SRCH-1' > "$EVIDENCE/cloud-one.txt"
 test "$(tail -n 1 "$EVIDENCE/cloud-one.txt")" = "1 issue"
 jirac --json search 'project = SRCH' --max 1 > "$EVIDENCE/cloud.json"
 jq -e 'has("total") == false and .more == true and (.issues | length) == 1 and .issues[0].assignee == null' "$EVIDENCE/cloud.json" > /dev/null
+
+step "Cloud oversized page" "When the Jira Cloud answers a page with 2 issues more than --max asked for, search --max 2 still prints two issues and says more match."
+stub jira "$cloud" '{"users":{"verify-cloud@example.com":"verify-token-1"},"searchExtra":5}' > /dev/null
+jirac search 'project = SRCH' --max 2 > "$EVIDENCE/cloud-oversized.txt"
+test "$(wc -l < "$EVIDENCE/cloud-oversized.txt")" -eq 3
+test "$(tail -n 1 "$EVIDENCE/cloud-oversized.txt")" = "2 issues, and more match: raise --max to see them"
+grep -q -E '^SRCH-3 ' "$EVIDENCE/cloud-oversized.txt"
+grep -q -E '^SRCH-2 ' "$EVIDENCE/cloud-oversized.txt"
+if grep -q 'SRCH-1' "$EVIDENCE/cloud-oversized.txt"; then echo "the list was not cut at --max"; exit 1; fi
 
 step "Refuse bad search" "search with --max 0, with no query, and with a query Jira refuses each fail with a message and print no issue."
 if jira search 'project = SRCH' --max 0 > "$EVIDENCE/max0.txt" 2>&1; then exit 1; fi

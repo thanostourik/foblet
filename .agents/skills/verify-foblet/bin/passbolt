@@ -3,6 +3,8 @@
 #   passbolt user <email> [user|admin]      register and set up an account; its key and passphrase are then
 #                                           $VERIFY_RUN_DIR/data/passbolt/<email>.key and .pass (copy them into a box with box put)
 #   passbolt create <email> '<item json>'   {"type":"v4|v5|auto","name","username","uri","password","description"}; prints the id
+#   passbolt create-raw <email> '<item json>'  v4 item whose secret is the "password" text as is (not JSON): foblet cannot
+#                                           read it; with "corrupt":true its secret cannot be decrypted either
 #   passbolt update <email> <id> '<item json>'
 #   passbolt delete <email> <id>
 #   passbolt list <email>                   the items the account can read, as JSON
@@ -23,7 +25,7 @@ case $command in
     [[ -n "$url" ]] || { echo "passbolt: register_user for $email printed no setup address: $out" >&2; exit 1; }
     docker exec "$VERIFY_STUB" /tools/pbadmin setup "$email" "$url"
     echo "$email" ;;
-  create | update | delete | list | delete-user)
+  create | create-raw | update | delete | list | delete-user)
     docker exec "$VERIFY_STUB" /tools/pbadmin "$command" "$@" ;;
   *)
     echo "passbolt: unknown command $command; see the header of bin/passbolt" >&2

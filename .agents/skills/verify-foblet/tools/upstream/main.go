@@ -59,6 +59,8 @@ type jiraConfig struct {
 	SizeExtra   int    `json:"sizeExtra"`
 	// UploadAnswer changes how an attachment upload is answered: "numeric" or "bad"
 	UploadAnswer string `json:"uploadAnswer"`
+	// SearchExtra makes the Cloud search answer this many issues more than maxResults asks for
+	SearchExtra int `json:"searchExtra"`
 }
 
 type jiraHost struct {
@@ -1042,6 +1044,7 @@ func (h *jiraHost) searchCloud(w http.ResponseWriter, r *http.Request, me, base 
 		most = 50
 	}
 	page := []map[string]any{}
+	most += h.config.SearchExtra
 	for i := start; i < len(found) && len(page) < most; i++ {
 		page = append(page, h.render(found[i], base, false))
 	}

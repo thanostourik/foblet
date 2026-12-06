@@ -190,3 +190,5 @@ request: `stub requests <host>`.
 - `release publish <tag> --says <version>` reuses an earlier build. The box's release files are in
   `$VERIFY_RUN_DIR/data/github/<box ip>/` and can be edited (remove one for a 404, re-sign `SHA256SUMS` with
   `.cache/release-key/private.pem`).
+- An item foblet cannot read: `passbolt create-raw <email> '<item json>'` (secret not JSON; add `"corrupt":true` for a
+  secret that cannot be decrypted). Passbolt itself refuses a secret encrypted for another account and garbage armor.

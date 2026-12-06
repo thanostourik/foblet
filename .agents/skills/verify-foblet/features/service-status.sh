@@ -16,7 +16,7 @@
 # expects: status says when the service is not running and exits 1 (status.go: status) -> Service not running
 # expects: status says when a module file has an error, besides the service not running (status.go: status) -> Module file broken
 # expects: status says when the config file has an error, besides the service not running (status.go: status) -> Config file broken
-# expects: status tells how many Passbolt items could not be read and are left out (status.go: status) -> not driven: it needs a Passbolt item that the account can fetch but foblet cannot read, which no account of the run's Passbolt can make
+# expects: status tells how many Passbolt items could not be read and are left out (status.go: status) -> Unreadable items
 
 email=verify-service-status-1@example.com
 key=verify-service-status-key
@@ -143,6 +143,16 @@ box root foblet apply > /dev/null 2>&1 || true
 st connected.txt
 test "$rc" -eq 0
 grep -q -E '^passbolt   https://passbolt.example.com, 1 entry, fetched [0-9a-z]+ ago$' "$EVIDENCE/connected.txt"
+
+step "Unreadable items" "With a second Passbolt item whose secret is not what its type expects, status counts it as left out, still counts the readable item, shows no PROBLEM for it and exits 0."
+passbolt create-raw "$email" '{"name":"verify-service-status-raw","username":"u","uri":"https://verify-service-status-raw.example.com","password":"this is not json"}' > /dev/null
+wait_for 15 status_has 'items that could not be read and are left out: 1, see "journalctl -u foblet"'
+test "$rc" -eq 0
+cp "$EVIDENCE/wait-status.txt" "$EVIDENCE/unreadable.txt"
+grep -q -E '^passbolt   https://passbolt.example.com, 1 entry, fetched [0-9a-z]+ ago$' "$EVIDENCE/unreadable.txt"
+grep -q -x '           items that could not be read and are left out: 1, see "journalctl -u foblet"' "$EVIDENCE/unreadable.txt"
+if grep -q PROBLEM "$EVIDENCE/unreadable.txt"; then exit 1; fi
+box root journalctl -u foblet -o cat --no-pager | grep -q 'is left out, it cannot be read'
 
 step "Passbolt fetch failed" "After Passbolt deletes the account, the next fetch fails: status shows 0 entries, marks the failed fetch as PROBLEM, and exits 1."
 passbolt delete-user "$email" > /dev/null

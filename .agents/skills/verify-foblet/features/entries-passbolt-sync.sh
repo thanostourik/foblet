@@ -9,7 +9,7 @@
 # expects: a lookup right after the service starts waits for Passbolt's first answer, and does not wait on when that answer is a failure (internal/passbolt/passbolt.go: WaitFirstAttempt, internal/passbolt/passbolt.go: Attempted) -> Fetch at start, Retry before first fetch
 # expects: a saved key or passphrase that cannot be used is reported, not retried as a refusal (internal/passbolt/passbolt.go: fetch) -> Unusable key
 # expects: a refresh that starts while another one runs waits for it (internal/passbolt/passbolt.go: Refresh) -> not driven: it takes a second refresh landing between two statements of the first
-# expects: an item whose secret cannot be read is left out and counted (internal/passbolt/passbolt.go: fetch) -> not driven: nothing the run owns can make Passbolt hold an item whose secret cannot be decrypted by its own account
+# expects: an item whose secret cannot be read is left out and counted (internal/passbolt/passbolt.go: fetch) -> Unreadable item
 
 E=verify-entries-passbolt-sync-1@example.com
 accounts=$VERIFY_RUN_DIR/data/passbolt
@@ -89,6 +89,16 @@ if grep -q '^passbolt ' "$EVIDENCE/list-never.txt"; then echo "the list holds Pa
 proxy_up
 wait_for 15 sh -c "box dev foblet list | grep -q 'passbolt  $p-renamed'"
 has_item "$p-second"
+
+step "Unreadable item" "An item whose encrypted secret is damaged (Passbolt accepts it, its own account cannot decrypt it) is left out of the list and counted: foblet status says 1 item could not be read, and the other items are still listed."
+passbolt create-raw "$E" "{\"name\":\"$p-foreign\",\"uri\":\"https://$p-3.example.com\",\"username\":\"u\",\"password\":\"p4\",\"corrupt\":true}" > "$EVIDENCE/foreign-id.txt"
+wait_for 20 sh -c "box dev foblet status > '$EVIDENCE/status-unreadable.txt'; grep -q 'could not be read and are left out: 1' '$EVIDENCE/status-unreadable.txt'"
+listing > "$EVIDENCE/list-unreadable.txt"
+if grep -q "$p-foreign" "$EVIDENCE/list-unreadable.txt"; then echo "the unreadable item is listed"; exit 1; fi
+grep -q "passbolt  $p-renamed" "$EVIDENCE/list-unreadable.txt"
+grep -q "passbolt  $p-second" "$EVIDENCE/list-unreadable.txt"
+box root journalctl -u foblet -o cat > "$EVIDENCE/journal-unreadable.txt"
+grep -q "item $(cat "$EVIDENCE/foreign-id.txt") is left out, it cannot be read: .*decrypt" "$EVIDENCE/journal-unreadable.txt"
 
 step "Refused drops items" "When the account is deleted in Passbolt, Passbolt answers and refuses it: foblet status says so and the list has no Passbolt items."
 passbolt delete-user "$E" > /dev/null

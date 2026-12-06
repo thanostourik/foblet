@@ -25,6 +25,9 @@ const (
 	usage     = `usage:
   pbadmin setup <email> <invite url>       finish the account's setup; saves its key and passphrase
   pbadmin create <email> <item json>       {"type":"v4|v5|auto","name","username","uri","password","description"}; prints the id
+  pbadmin create-raw <email> <item json>   a v4 password-and-description item whose secret is the "password" text as it is
+                                           (valid OpenPGP for the account, but not the JSON the type expects); with
+                                           "corrupt":true, that message with its last bytes changed, so it cannot be decrypted
   pbadmin update <email> <id> <item json>  the same fields
   pbadmin delete <email> <id>
   pbadmin list <email>                     every item the account can read, as JSON
@@ -39,6 +42,7 @@ type item struct {
 	URI         string `json:"uri"`
 	Password    string `json:"password"`
 	Description string `json:"description"`
+	Corrupt     bool   `json:"corrupt"`
 }
 
 func main() {
@@ -71,6 +75,21 @@ func run(ctx context.Context, args []string) error {
 			return err
 		}
 		id, err := create(ctx, client, it)
+		if err != nil {
+			return err
+		}
+		fmt.Println(id)
+		return nil
+	case command == "create-raw" && len(args) == 3:
+		var it item
+		if err := json.Unmarshal([]byte(args[2]), &it); err != nil {
+			return err
+		}
+		client, err := login(ctx, email)
+		if err != nil {
+			return err
+		}
+		id, err := createRaw(ctx, client, it)
 		if err != nil {
 			return err
 		}
@@ -259,4 +278,49 @@ func createMetadataKey(ctx context.Context, client *api.Client) error {
 		return fmt.Errorf("create metadata key: %w: %s", err, detail)
 	}
 	return nil
+}
+
+func createRaw(ctx context.Context, client *api.Client, it item) (string, error) {
+	types, err := client.GetResourceTypes(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	for _, t := range types {
+		if t.Slug != "password-and-description" {
+			continue
+		}
+		enc, err := client.EncryptMessage(it.Password)
+		if err != nil {
+			return "", err
+		}
+		if it.Corrupt {
+			if enc, err = corrupted(enc); err != nil {
+				return "", err
+			}
+		}
+		resource, err := client.CreateResource(ctx, api.Resource{
+			ResourceTypeID: t.ID,
+			Name:           it.Name,
+			Username:       it.Username,
+			URI:            it.URI,
+			Secrets:        []api.Secret{{Data: enc}},
+		})
+		if err != nil {
+			return "", fmt.Errorf("creating resource: %w", err)
+		}
+		return resource.ID, nil
+	}
+	return "", errors.New("no resource type password-and-description")
+}
+
+func corrupted(armored string) (string, error) {
+	message, err := crypto.NewPGPMessageFromArmored(armored)
+	if err != nil {
+		return "", err
+	}
+	raw := message.Bytes()
+	for i := len(raw) - 4; i < len(raw); i++ {
+		raw[i] ^= 0xff
+	}
+	return crypto.NewPGPMessage(raw).Armor()
 }

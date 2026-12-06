@@ -15,7 +15,7 @@
 # expects: the service refuses to start on a config file with an error (service.go: Run, service.go: reload) -> Refuse to start
 # expects: the service starts again over leftover sockets of the stopped one (service.go: listen) -> Start over old sockets
 # expects: the service refuses to start when a socket's old file cannot be removed (service.go: listen, service.go: Run) -> Start over old sockets
-# expects: reload of a Passbolt that has not answered yet waits for its first answer (service.go: POST /reload) -> not driven: Passbolt's first answer comes within milliseconds of the source starting and the run's Passbolt cannot be held back for a reload to land first
+# expects: reload of a Passbolt that has not answered yet waits for its first answer (service.go: POST /reload) -> Reload waits for first answer
 
 email=verify-service-reload-1@example.com
 key=verify-service-reload-key
@@ -149,6 +149,49 @@ ctl reload-passbolt.txt root -X POST http://foblet/reload
 test "$(code reload-passbolt.txt)" = 200
 box dev foblet list > "$EVIDENCE/list-passbolt.txt"
 grep -q -F 'verify-service-reload-item' "$EVIDENCE/list-passbolt.txt"
+
+step "Reload waits for first answer" "With a relay holding Passbolt's first answer after a restart, a reload does not answer until the relay lets it through, and then answers 200 with the account's item already listed."
+cat > "$EVIDENCE/pb-hold.pl" <<'PERL'
+use strict; use IO::Socket::INET; use IO::Select;
+my $host = shift; $SIG{CHLD} = 'IGNORE';
+open my $f, '>', '/root/pb-hold.pid' or die; print $f $$; close $f;
+my $srv = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => 443, Listen => 20, ReuseAddr => 1) or die "listen: $!";
+while (my $c = $srv->accept) {
+  next if fork;
+  select(undef, undef, undef, 0.1) while -e '/root/pb-hold';
+  my $u = IO::Socket::INET->new(PeerAddr => $host, PeerPort => 443) or exit;
+  my $s = IO::Select->new($c, $u);
+  while (my @r = $s->can_read) {
+    for my $h (@r) {
+      my $n = sysread($h, my $b, 65536);
+      exit unless $n;
+      syswrite($h == $c ? $u : $c, $b);
+    }
+  }
+  exit;
+}
+PERL
+pbip=$(box root getent hosts passbolt.example.com | cut -d' ' -f1)
+test -n "$pbip"
+box put "$EVIDENCE/pb-hold.pl" /root/pb-hold.pl
+box root sh -c "touch /root/pb-hold; echo '127.0.0.1 passbolt.example.com' >> /etc/hosts; setsid perl /root/pb-hold.pl $pbip > /dev/null 2>&1 < /dev/null &"
+wait_for 10 box root bash -c 'exec 3<>/dev/tcp/127.0.0.1/443'
+box root systemctl restart foblet
+wait_for 10 box root test -S /run/foblet/control.sock
+: > "$EVIDENCE/reload-first.txt"
+ctl reload-first.txt root -X POST http://foblet/reload &
+reload_pid=$!
+if wait_for 3 test -s "$EVIDENCE/reload-first.txt" > /dev/null; then exit 1; fi
+kill -0 "$reload_pid"
+test ! -s "$EVIDENCE/reload-first.txt"
+box dev foblet list > "$EVIDENCE/list-held.txt"
+if grep -q 'verify-service-reload-item' "$EVIDENCE/list-held.txt"; then exit 1; fi
+box root rm -f /root/pb-hold
+wait "$reload_pid"
+test "$(code reload-first.txt)" = 200
+box dev foblet list > "$EVIDENCE/list-first.txt"
+grep -q -F 'verify-service-reload-item' "$EVIDENCE/list-first.txt"
+box root sh -c 'kill -- -$(cat /root/pb-hold.pid)' || true
 
 step "Stop service" "systemctl stop ends the service with its Result success, and the service is inactive."
 box root systemctl stop foblet
