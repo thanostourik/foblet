@@ -98,6 +98,10 @@ func HostKey(host string) string {
 }
 
 func Load(dir string) ([]Module, error) {
+	return LoadExcept(dir, "")
+}
+
+func LoadExcept(dir, except string) ([]Module, error) {
 	files, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -113,6 +117,9 @@ func Load(dir string) ([]Module, error) {
 		name, err := NameOf(file.Name())
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", dir, err)
+		}
+		if name == except {
+			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, file.Name()))
 		if err != nil {

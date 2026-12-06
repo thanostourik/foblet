@@ -244,6 +244,11 @@ func (s *Server) addLogins(r *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, HideInError(err, secrets...)
 	}
+	// the proxy would pass the switched connection on as it is, or quote the service's Upgrade header
+	if response.StatusCode == http.StatusSwitchingProtocols {
+		response.Body.Close()
+		return nil, errors.New("the service switched protocols, which is not forwarded")
+	}
 	HideSecrets(response, secrets...)
 	return response, nil
 }

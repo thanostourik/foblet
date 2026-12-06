@@ -85,10 +85,14 @@ func (h *hidingBody) Read(into []byte) (int, error) {
 	}
 	n := copy(into, h.pending[:h.ready()])
 	h.pending = h.pending[n:]
-	if n == 0 {
-		return 0, h.err
+	if n > 0 {
+		return n, nil
 	}
-	return n, nil
+	// a read error can quote what the service sent, such as a broken trailer line
+	if h.err != io.EOF {
+		return 0, hiddenError{err: h.err, secrets: h.secrets}
+	}
+	return 0, h.err
 }
 
 func (h *hidingBody) ready() int {
