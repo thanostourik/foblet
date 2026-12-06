@@ -35,31 +35,31 @@ credential itself. It starts at boot, so everything works after a reboot with no
 foblet needs a Linux with systemd, on amd64 or arm64. `ssh` needs OpenSSH, and the git parts need
 git.
 
-Download the latest release into a new empty folder and check it before you run it. The check needs
+Download the latest release into a new empty folder, check it, and install it. The check needs
 `curl` and OpenSSL 3.0 or newer (Ubuntu 22.04 and Linux Mint 21 on); with an older one, build foblet
-yourself as described below:
+yourself as described below. Put the user who may use the credentials in place of `thanos`:
 
 ```sh
 cd "$(mktemp -d)"
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-base=https://github.com/thanostourik/foblet/releases/latest/download
+tag=$(curl -fsSL https://api.github.com/repos/thanostourik/foblet/releases/latest |
+  sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
+base=https://github.com/thanostourik/foblet/releases/download/$tag
 curl -fsSL --remote-name-all "$base/foblet-linux-$arch" "$base/SHA256SUMS" "$base/SHA256SUMS.sig" \
   https://raw.githubusercontent.com/thanostourik/foblet/main/internal/cli/release-key.pem
 openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  chmod +x foblet-linux-$arch
+  chmod +x foblet-linux-$arch &&
+  test "$(./foblet-linux-$arch version)" = "$tag" &&
+  sudo ./foblet-linux-$arch install --user thanos ||
+  echo "foblet was not installed: see the lines above"
 ```
 
-`openssl` must print `Signature Verified Successfully` and `sha256sum` must print
-`foblet-linux-amd64: OK` (or `arm64`), and the program is only made runnable when both do. If
-either says anything else, delete the folder and do not run the file. `release-key.pem` is the
+`install` runs only when every check passed, the same checks `sudo foblet update` makes: `openssl`
+prints `Signature Verified Successfully`, `sha256sum` prints `foblet-linux-amd64: OK` (or `arm64`),
+and the program says it is the version of the release. When a check fails, the block ends with
+`foblet was not installed`: delete the folder and do not run the file. `release-key.pem` is the
 public key that every release is signed with.
-
-Install it, naming the user who may use the credentials:
-
-```sh
-sudo ./foblet-linux-$arch install --user thanos
-```
 
 This copies the program to `/usr/local/bin/foblet`, creates the `foblet` user, the store and
 `/etc/foblet/foblet.toml`, and starts `foblet.service`, which also starts at every boot. Without
