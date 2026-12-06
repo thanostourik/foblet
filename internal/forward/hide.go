@@ -1,4 +1,4 @@
-package address
+package forward
 
 import (
 	"bytes"
@@ -10,13 +10,32 @@ import (
 // a shorter secret could also be ordinary data, such as a few bytes of a git pack
 const shortestHidden = 8
 
-func hideSecrets(response *http.Response, secrets ...string) {
+func hidden(secrets []string) [][]byte {
 	var hidden [][]byte
 	for _, secret := range secrets {
 		if len(secret) >= shortestHidden {
 			hidden = append(hidden, []byte(secret))
 		}
 	}
+	return hidden
+}
+
+// HideInError blanks the logins out of an error, which can quote what the service sent.
+func HideInError(err error, secrets ...string) error {
+	return hiddenError{err: err, secrets: hidden(secrets)}
+}
+
+type hiddenError struct {
+	err     error
+	secrets [][]byte
+}
+
+func (h hiddenError) Error() string { return string(blank([]byte(h.err.Error()), h.secrets)) }
+
+func (h hiddenError) Unwrap() error { return h.err }
+
+func HideSecrets(response *http.Response, secrets ...string) {
+	hidden := hidden(secrets)
 	// a 101 answer's body is the connection itself, which the proxy needs as it is
 	if len(hidden) == 0 || response.StatusCode == http.StatusSwitchingProtocols {
 		return
@@ -29,7 +48,7 @@ func hideSecrets(response *http.Response, secrets ...string) {
 	response.Body = &hidingBody{source: response.Body, secrets: hidden}
 }
 
-func basicValue(username, secret string) string {
+func BasicValue(username, secret string) string {
 	return base64.StdEncoding.EncodeToString([]byte(username + ":" + secret))
 }
 
@@ -66,10 +85,14 @@ func (h *hidingBody) Read(into []byte) (int, error) {
 	}
 	n := copy(into, h.pending[:h.ready()])
 	h.pending = h.pending[n:]
-	if n == 0 {
-		return 0, h.err
+	if n > 0 {
+		return n, nil
 	}
-	return n, nil
+	// a read error can quote what the service sent, such as a broken trailer line
+	if h.err != io.EOF {
+		return 0, hiddenError{err: h.err, secrets: h.secrets}
+	}
+	return 0, h.err
 }
 
 func (h *hidingBody) ready() int {

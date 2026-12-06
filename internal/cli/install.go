@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/thanostourik/foblet/internal/config"
+	"github.com/thanostourik/foblet/internal/module"
 	"github.com/thanostourik/foblet/internal/store"
 )
 
@@ -61,6 +62,15 @@ func install(args []string) error {
 		return errors.New("usage: sudo foblet install [--user <name>]")
 	}
 	if err := needRoot("install"); err != nil {
+		return err
+	}
+	// before the program is replaced: a running service whose config this version refuses would not start again
+	if _, err := os.Stat(config.Path); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := config.Load(); err != nil {
+			return err
+		}
+	}
+	if _, err := module.Load(config.ModulesDir); err != nil {
 		return err
 	}
 	self, err := os.Executable()

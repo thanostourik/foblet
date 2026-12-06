@@ -18,27 +18,19 @@ import (
 
 	"github.com/thanostourik/foblet/internal/config"
 	"github.com/thanostourik/foblet/internal/entry"
+	"github.com/thanostourik/foblet/internal/forward"
 	"github.com/thanostourik/foblet/internal/peer"
 )
 
 type Status struct {
-	Name         string
-	Local        string
-	Upstream     string
-	Login        string
-	Gate         string
-	Git          bool
-	Error        string
-	Entries      []EntryStatus
-	Session      string
-	SessionError string
-}
-
-type EntryStatus struct {
-	Role  string
-	Key   string
-	From  string
-	Error string
+	Name       string
+	Local      string
+	Upstream   string
+	Login      string
+	Error      string
+	Entry      string
+	EntryFrom  string
+	EntryError string
 }
 
 type Address struct {
@@ -50,7 +42,7 @@ type Address struct {
 	user       string
 
 	transport http.RoundTripper
-	session   *cookieLogin
+	login     forward.Login
 	server    *http.Server
 	listenMu  sync.Mutex
 	listening map[string]bool
@@ -60,20 +52,15 @@ type Address struct {
 type uidKey struct{}
 type localKey struct{}
 
-// reach is where a caller reaches the upstream: the local address itself, or, for a caller that
-// uses it as a proxy, the upstream's own address with "http".
-type reach struct {
-	origin string
-	base   string
-}
-
 func New(name string, cfg config.Address, user string, allowedUID int, lookup entry.Lookup) *Address {
 	upstream, _ := url.Parse(cfg.Upstream)
 	a := &Address{name: name, config: cfg, upstream: upstream, lookup: lookup, allowedUID: allowedUID, user: user, listening: map[string]bool{},
 		transport: http.DefaultTransport.(*http.Transport).Clone()}
-	if cfg.Login == "session" {
-		a.session = &cookieLogin{address: a}
+	kind := forward.Basic
+	if cfg.Login == "bearer" {
+		kind = forward.Bearer
 	}
+	a.login = kind.New(cfg.LoginKey(), lookup)
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(a.upstream)
@@ -86,11 +73,7 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 		FlushInterval:  -1,
 		ModifyResponse: a.hideUpstream,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			status := http.StatusBadGateway
-			if errors.Is(err, errOwnLogin) {
-				status = http.StatusForbidden
-			}
-			http.Error(w, "foblet: "+err.Error(), status)
+			http.Error(w, "foblet: "+err.Error(), http.StatusBadGateway)
 		},
 	}
 	a.server = &http.Server{
@@ -119,94 +102,23 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 				http.Error(w, "foblet: a local address is for programs, not for pages in a browser", http.StatusForbidden)
 				return
 			}
-			caller := reach{origin: "http://" + r.Host}
 			switch {
-			case r.URL.Opaque != "":
-				http.Error(w, "foblet: a request for "+r.URL.Opaque+" is not forwarded", http.StatusBadRequest)
+			case r.URL.Host != "" || r.URL.Opaque != "":
+				http.Error(w, "foblet: a local address is not a proxy: send the path only", http.StatusBadRequest)
 				return
-			case r.URL.Host != "":
-				// A program that has this address as its proxy names the upstream in the request
-				// line. A browser sends that form only when this address is set as its proxy.
-				path, ok := a.pathBelowUpstream(r.URL)
-				if !ok {
-					http.Error(w, "foblet: as a proxy, this address forwards only http://"+a.upstream.Host+a.basePath(), http.StatusForbidden)
-					return
-				}
-				caller.base = a.basePath()
-				r = r.Clone(r.Context())
-				r.URL = path
 			case !isLocalName(r.Host):
 				http.Error(w, "foblet: a local address is for programs, not for pages in a browser", http.StatusForbidden)
 				return
 			}
-			segments := pathSegments(r.URL.Path)
 			// for an upstream under a path, ".." would lead out of it, to another service on that host
-			if slices.Contains(segments, "..") {
+			if slices.Contains(forward.PathSegments(r.URL.Path), "..") {
 				http.Error(w, "foblet: a path with \"..\" is not forwarded", http.StatusBadRequest)
 				return
 			}
-			// a program's own login attempt would count as a failed login of the real account,
-			// and its logout would end the session for every other program
-			if a.session != nil && a.isOwnLogin(r, segments) {
-				http.Error(w, "foblet: "+errOwnLogin.Error(), http.StatusForbidden)
-				return
-			}
-			r = r.WithContext(context.WithValue(r.Context(), localKey{}, caller))
-			if err := a.upstreamLinks(r, caller); err != nil {
-				http.Error(w, "foblet: could not read the request: "+err.Error(), http.StatusBadRequest)
-				return
-			}
-			proxy.ServeHTTP(w, r)
+			proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), localKey{}, "http://"+r.Host)))
 		}),
 	}
 	return a
-}
-
-// pathSegments reads a path the way the most forgiving servers do: Tomcat
-// drops what follows a ";" in a segment and ignores empty segments, and some take "\" as "/".
-func pathSegments(path string) []string {
-	var segments []string
-	for _, segment := range strings.Split(strings.ReplaceAll(path, "\\", "/"), "/") {
-		segment, _, _ = strings.Cut(segment, ";")
-		if segment != "" && segment != "." {
-			segments = append(segments, segment)
-		}
-	}
-	return segments
-}
-
-var errOwnLogin = errors.New("this address keeps its own session, and does not forward a login or logout")
-
-// isOwnLogin knows the one way into and out of a session that the config names. A program
-// that looks for others can find them: foblet stops reading a login, not misuse of one.
-func (a *Address) isOwnLogin(r *http.Request, segments []string) bool {
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		return false
-	}
-	return slices.EqualFunc(segments, pathSegments(a.config.SessionLogin), strings.EqualFold)
-}
-
-func (a *Address) basePath() string {
-	return strings.TrimRight(a.upstream.EscapedPath(), "/")
-}
-
-func (a *Address) pathBelowUpstream(target *url.URL) (*url.URL, bool) {
-	if target.Scheme != "http" || !strings.EqualFold(target.Host, a.upstream.Host) {
-		return nil, false
-	}
-	path := target.EscapedPath()
-	if base := a.basePath(); base != "" {
-		if path != base && !strings.HasPrefix(path, base+"/") {
-			return nil, false
-		}
-		path = path[len(base):]
-	}
-	below, err := url.Parse("/" + strings.TrimLeft(path, "/"))
-	if err != nil {
-		return nil, false
-	}
-	below.RawQuery = target.RawQuery
-	return below, true
 }
 
 func isLocalName(hostPort string) bool {
@@ -252,23 +164,11 @@ func (a *Address) Stop() {
 }
 
 func (a *Address) addLogin(r *http.Request) (*http.Response, error) {
-	if a.session != nil {
-		return a.session.roundTrip(r)
-	}
-	found, _, err := a.lookup(r.Context(), a.config.LoginKey())
+	response, secrets, err := a.login.RoundTrip(r, a.send)
 	if err != nil {
-		return nil, err
+		return nil, forward.HideInError(err, secrets...)
 	}
-	if a.config.Login == "basic" {
-		r.SetBasicAuth(found.Username, found.Secret)
-	} else {
-		r.Header.Set("Authorization", "Bearer "+found.Secret)
-	}
-	response, err := a.send(r)
-	if err != nil {
-		return nil, err
-	}
-	hideSecrets(response, found.Secret, basicValue(found.Username, found.Secret))
+	forward.HideSecrets(response, secrets...)
 	return response, nil
 }
 
@@ -285,27 +185,22 @@ func (a *Address) hideUpstream(response *http.Response) error {
 	response.Header.Del("Set-Cookie")
 	// the caller talks http to this address, and must not be told to go to the service instead
 	response.Header.Del("Strict-Transport-Security")
-	caller, known := response.Request.Context().Value(localKey{}).(reach)
-	if !known {
-		return nil
-	}
+	local, _ := response.Request.Context().Value(localKey{}).(string)
 	if location := response.Header.Get("Location"); location != "" {
-		response.Header.Set("Location", a.localLocation(location, caller))
+		response.Header.Set("Location", a.localLocation(location, local))
 	}
-	a.localLinks(response, caller)
 	return nil
 }
 
-func (a *Address) localLocation(location string, caller reach) string {
+func (a *Address) localLocation(location, local string) string {
 	target, err := url.Parse(location)
 	if err != nil {
 		return location
 	}
-	local := caller.base
 	switch {
 	case target.Scheme == "" && target.Host == "" && strings.HasPrefix(target.Path, "/"):
+		local = ""
 	case target.Scheme == a.upstream.Scheme && strings.EqualFold(target.Hostname(), a.upstream.Hostname()) && port(target) == port(a.upstream):
-		local = caller.origin + caller.base
 	default:
 		return location
 	}
@@ -343,28 +238,20 @@ func (a *Address) Same(cfg config.Address, user string, allowedUID int) bool {
 
 func (a *Address) Status(ctx context.Context) Status {
 	status := Status{Name: a.name, Local: a.config.Local(), Upstream: a.config.Upstream, Login: a.config.Login,
-		Gate: a.config.Gate, Git: a.config.Git}
+		Entry: a.config.LoginKey()}
 	a.listenMu.Lock()
 	if a.listenErr != nil {
 		status.Error = a.listenErr.Error()
 	}
 	a.listenMu.Unlock()
-	status.Entries = append(status.Entries, a.entryStatus(ctx, "login", a.config.LoginKey()))
-	if a.config.Gate != "" {
-		status.Entries = append(status.Entries, a.entryStatus(ctx, "gate", a.config.GateKey()))
-	}
-	if a.session != nil {
-		status.Session, status.SessionError = a.session.status()
+	_, from, err := a.lookup(ctx, a.config.LoginKey())
+	status.EntryFrom = from
+	if err != nil {
+		status.EntryError = err.Error()
 	}
 	return status
 }
 
-func (a *Address) entryStatus(ctx context.Context, role, key string) EntryStatus {
-	status := EntryStatus{Role: role, Key: key}
-	_, from, err := a.lookup(ctx, key)
-	status.From = from
-	if err != nil {
-		status.Error = err.Error()
-	}
-	return status
+func (a *Address) basePath() string {
+	return strings.TrimRight(a.upstream.EscapedPath(), "/")
 }

@@ -154,9 +154,7 @@ func writeGitConfig(cfg *config.Config, hasSigningKey bool) error {
 	}
 	for _, name := range cfg.AddressNames() {
 		address := cfg.Addresses[name]
-		if address.Git {
-			fmt.Fprintf(&text, "[url \"%s/\"]\n\tinsteadOf = %s/\n", address.Local(), address.LoginKey())
-		}
+		fmt.Fprintf(&text, "[url \"%s/\"]\n\tinsteadOf = %s/\n", address.Local(), address.LoginKey())
 	}
 	if _, err := writeFile(gitConfigPath, text.String(), 0o644); err != nil {
 		return err

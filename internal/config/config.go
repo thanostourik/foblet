@@ -17,8 +17,9 @@ const (
 	StoreDir      = "/var/lib/foblet"
 	SSHSocket     = "/run/foblet/ssh.sock"
 	ControlSocket = "/run/foblet/control.sock"
+	APISocket     = "/run/foblet/api.sock"
+	ModulesDir    = "/etc/foblet/modules"
 	ServiceUser   = "foblet"
-	GateSuffix    = "/auth-gate"
 )
 
 type Config struct {
@@ -35,13 +36,10 @@ type SSH struct {
 }
 
 type Address struct {
-	Upstream     string `toml:"upstream"`
-	Port         int    `toml:"port"`
-	Login        string `toml:"login"`
-	SessionLogin string `toml:"session_login"`
-	SessionEnded string `toml:"session_ended"`
-	Gate         string `toml:"gate"`
-	Git          bool   `toml:"git"`
+	Upstream string `toml:"upstream"`
+	Port     int    `toml:"port"`
+	Login    string `toml:"login"`
+	Git      bool   `toml:"git"`
 }
 
 func Load() (*Config, error) {
@@ -87,28 +85,11 @@ func (c *Config) validate() error {
 			return fmt.Errorf("%s: port %d is already used by [address.%s]", where, address.Port, other)
 		}
 		ports[address.Port] = name
-		switch address.Login {
-		case "basic", "bearer":
-			if address.SessionLogin != "" || address.SessionEnded != "" {
-				return fmt.Errorf(`%s: "session_login" and "session_ended" need login = "session"`, where)
-			}
-		case "session":
-			login, err := url.Parse(address.SessionLogin)
-			if err != nil || !strings.HasPrefix(address.SessionLogin, "/") || login.Path != address.SessionLogin {
-				return fmt.Errorf(`%s: "session_login" must be the path of the login, like /api/login, got %q`, where, address.SessionLogin)
-			}
-			if name, value := address.EndedHeader(); address.SessionEnded != "" && (name == "" || value == "") {
-				return fmt.Errorf(`%s: "session_ended" must look like "Header-Name: value", got %q`, where, address.SessionEnded)
-			}
-		default:
-			return fmt.Errorf(`%s: "login" must be "basic", "bearer" or "session", got %q`, where, address.Login)
+		if address.Login != "basic" && address.Login != "bearer" {
+			return fmt.Errorf(`%s: "login" must be "basic" or "bearer", got %q`, where, address.Login)
 		}
-		if address.Gate != "" && address.Gate != "basic" {
-			return fmt.Errorf(`%s: "gate" can only be "basic", got %q`, where, address.Gate)
-		}
-		// the gate login takes the login header, so no other login may need that header
-		if address.Gate != "" && address.Login != "session" {
-			return fmt.Errorf(`%s: "gate" needs login = "session"`, where)
+		if !address.Git {
+			return fmt.Errorf(`%s: local addresses are only for git: add git = true`, where)
 		}
 	}
 	return nil
@@ -125,15 +106,6 @@ func (c *Config) AddressNames() []string {
 
 func (a Address) LoginKey() string {
 	return strings.TrimRight(a.Upstream, "/")
-}
-
-func (a Address) GateKey() string {
-	return a.LoginKey() + GateSuffix
-}
-
-func (a Address) EndedHeader() (name, value string) {
-	name, value, _ = strings.Cut(a.SessionEnded, ":")
-	return strings.TrimSpace(name), strings.TrimSpace(value)
 }
 
 func (a Address) Local() string {

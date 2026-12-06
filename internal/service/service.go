@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"github.com/thanostourik/foblet/internal/address"
+	"github.com/thanostourik/foblet/internal/api"
 	"github.com/thanostourik/foblet/internal/config"
 	"github.com/thanostourik/foblet/internal/entry"
+	"github.com/thanostourik/foblet/internal/module"
 	"github.com/thanostourik/foblet/internal/passbolt"
 	"github.com/thanostourik/foblet/internal/peer"
 	"github.com/thanostourik/foblet/internal/signer"
@@ -30,7 +32,16 @@ type Status struct {
 	StoreError string
 	Passbolt   *passbolt.Status
 	Keys       []signer.KeyStatus
+	Modules    []ModuleStatus
 	Addresses  []address.Status
+}
+
+type ModuleStatus struct {
+	Name       string
+	Hosts      []string
+	Login      string
+	EntryFrom  string
+	EntryError string
 }
 
 type Listed struct {
@@ -41,6 +52,7 @@ type Listed struct {
 
 type service struct {
 	store *store.Store
+	api   *api.Server
 
 	reloading sync.Mutex
 	mu        sync.RWMutex
@@ -49,6 +61,7 @@ type service struct {
 
 type running struct {
 	config     *config.Config
+	modules    []module.Module
 	connection *passbolt.Connection
 	source     *passbolt.Source
 	stopSource context.CancelFunc
@@ -63,6 +76,10 @@ func Run() error {
 		return err
 	}
 	s := &service{store: opened}
+	s.api = api.New(s.lookup, func() api.Settings {
+		now := s.current()
+		return api.Settings{User: now.config.User, UID: now.config.UID, Modules: now.modules}
+	})
 	sshListener, err := listen(config.SSHSocket)
 	if err != nil {
 		return err
@@ -71,11 +88,16 @@ func Run() error {
 	if err != nil {
 		return err
 	}
+	apiListener, err := listen(config.APISocket)
+	if err != nil {
+		return err
+	}
 	if err := s.reload(); err != nil {
 		return err
 	}
 	go s.serveSigner(sshListener)
 	go func() { log.Fatalf("control socket: %v", s.control().Serve(controlListener)) }()
+	go func() { log.Fatalf("api socket: %v", s.api.HTTPServer().Serve(apiListener)) }()
 	notifyReady()
 
 	signals := make(chan os.Signal, 1)
@@ -116,11 +138,15 @@ func (s *service) reload() error {
 	if err != nil {
 		return err
 	}
+	modules, err := module.Load(config.ModulesDir)
+	if err != nil {
+		return err
+	}
 	saved, err := s.store.Source()
 	if err != nil {
 		return err
 	}
-	next := &running{config: cfg, addresses: map[string]*address.Address{}}
+	next := &running{config: cfg, modules: modules, addresses: map[string]*address.Address{}}
 	if saved != nil {
 		next.connection = &passbolt.Connection{URL: saved.URL, Key: saved.Key, Passphrase: saved.Passphrase}
 	}
@@ -236,6 +262,15 @@ func (s *service) control() *http.Server {
 		if now.source != nil {
 			sourceStatus := now.source.Status()
 			status.Passbolt = &sourceStatus
+		}
+		for _, found := range now.modules {
+			moduleStatus := ModuleStatus{Name: found.Name, Hosts: found.Front.Hosts, Login: found.Front.Login}
+			_, from, err := s.lookup(ctx, found.Front.Login)
+			moduleStatus.EntryFrom = from
+			if err != nil {
+				moduleStatus.EntryError = err.Error()
+			}
+			status.Modules = append(status.Modules, moduleStatus)
 		}
 		for _, name := range now.config.AddressNames() {
 			status.Addresses = append(status.Addresses, now.addresses[name].Status(ctx))

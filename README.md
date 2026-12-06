@@ -24,11 +24,17 @@ credential itself. It starts at boot, so everything works after a reboot with no
   looks in the store first, then in Passbolt, and uses the first match.
 - **The signer.** An SSH agent at `/run/foblet/ssh.sock`. It lists its keys and signs with them.
   It never hands a key out, and it refuses to add or remove keys.
-- **Local addresses.** An address on the machine, such as `http://127.0.0.1:7411`, that stands for
-  one outside service. A request sent to it is forwarded to the real service with the login added.
-- **One user.** Only the user named in the config file may use the signer and the local addresses.
-  Any other Linux user on the machine is refused. A page in that user's browser is refused too: a local
-  address is for programs.
+- **The service socket.** `/run/foblet/api.sock`. A module, such as a `foblet` command for one
+  service, sends its HTTP requests here. The service adds the logins, sends the request to the
+  service over HTTPS, and returns the answer without any login in it.
+- **Modules.** What foblet knows about one kind of service. A custom module is a file for something
+  specific to one company, such as the sign-in in front of its services (a front login). It is
+  installed with `sudo foblet module add`.
+- **Local addresses.** An address on the machine, such as `http://127.0.0.1:7412`, that stands for
+  one git server. git sends its requests there, and they are forwarded with the login added.
+- **One user.** Only the user named in the config file may use the signer, the service socket and
+  the local addresses. Any other Linux user on the machine is refused. A page in that user's browser
+  is refused too: a local address is for programs, and a browser cannot reach a socket file.
 
 ## Install
 
@@ -101,14 +107,6 @@ user = "thanos"
 keys = ["ssh-key"]
 sign_commits = true
 
-[address.tracker]
-upstream = "https://tracker.example.com"
-port = 7411
-login = "session"
-session_login = "/api/login"
-session_ended = "X-User: anonymous"
-gate = "basic"
-
 [address.gitlab]
 upstream = "https://gitlab.example.com"
 port = 7412
@@ -116,38 +114,22 @@ login = "basic"
 git = true
 ```
 
-- `user`: the Linux user who may use the signer and the local addresses.
+- `user`: the Linux user who may use the signer, the service socket and the local addresses.
 - `[ssh] keys`: the names of the entries that hold SSH keys. Leave the list empty to not use the
   signer.
 - `[ssh] sign_commits`: `true` makes git sign every commit of every repo on the machine. Without
   it, git is still set up to sign with the first key when asked (`git commit -S`).
-- `[address.<name>]`: one local address. The name is yours to choose.
+- `[address.<name>]`: one local address, for a git server over HTTPS. The name is yours to choose.
   - `upstream`: the real service, `https://host` or `https://host/path`.
   - `port`: the port of the local address. It listens on `127.0.0.1` and `[::1]` only. Write it
     on its own line as `port = <number>`: other tools read these lines.
   - `login`: how the login is added.
     - `basic`: the entry's username and secret, as an HTTP Basic login.
     - `bearer`: the entry's secret, as a Bearer token.
-    - `session`: for a service that gives a session cookie after a login. foblet sends the
-      entry's username and secret to the path in `session_login`, as a `POST` with the JSON
-      `{"username": "...", "password": "..."}`. It keeps the cookies of the answer, sends them
-      with every request, and logs in again when the session ends. A login that the service
-      rejects (401) is not sent again until its entry changes, or an hour has passed, so that a
-      wrong password does not lock the account. A program's own `POST`, `PUT` or `DELETE` to
-      that path is refused, because the address keeps its own session.
-  - `session_login`: with `login = "session"`, the path of the service's login, below `upstream`.
-  - `session_ended`: optional, with `login = "session"`. foblet takes a 401 answer as an ended
-    session. Some services answer an ended session with no error, as they would answer a
-    visitor, and name the visitor in a header. Write that header and its value here, as
-    `"Header-Name: value"`, and foblet logs in again when an answer has it.
-  - `gate`: optional, and only `"basic"`, with `login = "session"`. Use it when a login in front
-    of the service, such as a company's sign-in proxy, takes the request's Basic login header
-    for a username and password of its own. foblet sends that login with every request.
-  - `git`: optional. `true` makes git send every request for `upstream` to the local address.
+  - `git`: must be `true`: local addresses are only for git. It makes git send every request for
+    `upstream` to the local address. Other programs reach a service through the service socket.
 
-**Which entry an address uses.** The login's entry is the one whose address is `upstream`. The gate
-login's entry is the one whose address is `upstream` plus `/auth-gate`. For the example above:
-`https://tracker.example.com`, `https://tracker.example.com/auth-gate` and
+**Which entry an address uses.** The one whose address is `upstream`: in the example above,
 `https://gitlab.example.com`.
 
 After every change to the file, run `sudo foblet apply`.
@@ -220,7 +202,7 @@ setting that you take out of the config file is taken off the machine too:
 - `/etc/foblet/signing-key.pub`: the public half of the first key in `[ssh] keys`.
 - `/etc/foblet/gitconfig`: git's settings. It makes git sign with the files above
   (`gpg.format ssh`, `gpg.ssh.program`, `user.signingkey`, and `commit.gpgsign` if
-  `sign_commits` is on), and sends requests for each `git = true` address to its local address
+  `sign_commits` is on), and sends requests for each local address's upstream to the local address
   (`url.<local address>.insteadOf`). One `include` line for this file is added to `/etc/gitconfig`.
 - `/etc/systemd/system/user@<user id>.service.d/foblet.conf`: makes the user's own services start
   after foblet at boot.
@@ -235,13 +217,50 @@ If the first SSH key cannot be loaded yet, `apply` wires everything else, says w
 git signing settings out. Run it again once `foblet status` shows the key. If an earlier run
 already saved the public half of that same key, the signing settings stay as they were.
 
+### `sudo foblet module add <file>`
+
+Installs a custom module file into `/etc/foblet/modules/` and tells the running service to read it.
+The file is named `<name>.toml`, and its name is the module's name. Today a module file describes one
+thing, a front login: a sign-in in front of some services, such as a company's sign-in proxy, that
+takes a username and password of its own with every request.
+
+```toml
+[front]
+hosts = ["jira.example.com"]
+login = "https://jira.example.com/auth-gate"
+type = "basic"
+```
+
+- `hosts`: the host names behind the sign-in. Add `:port` for a port other than 443. One host can
+  be in only one module.
+- `login`: the address or name of the entry that holds the sign-in's username and password.
+- `type`: how the sign-in takes them. Only `basic`: as an HTTP Basic login, with every request that
+  goes through the service socket to those hosts.
+
+The front login takes the request's `Authorization` header, so a service behind it must log in
+another way, for example with a session cookie. foblet refuses a request that would need the header
+twice. Running the command again with the same file changes nothing. To change a module, edit the file
+and add it again.
+
+### `sudo foblet module rm <name>`
+
+Removes the custom module with that name, and tells the running service.
+
+### `foblet module list`
+
+Prints each custom module with what it does.
+
+```text
+signin       basic front login for jira.example.com, with the entry https://jira.example.com/auth-gate
+```
+
 ### `foblet list`
 
 Prints the address or name of every entry, and where it is. Never a username, a secret or a note.
 
 ```text
 store     https://gitlab.example.com
-passbolt  Tracker  https://tracker.example.com
+passbolt  Jira     https://jira.example.com
 passbolt  ssh-key
 ```
 
@@ -258,13 +277,13 @@ passbolt   https://passbolt.example.com, 3 entries, fetched 12s ago
 ssh keys   signer at /run/foblet/ssh.sock
   ssh-key      loaded from passbolt, ssh-rsa SHA256:j53aZNMQzIKQli94q8i57AqtCdnUssI9To0OwDe4924
 
+modules    requests at /run/foblet/api.sock
+  signin       front login for jira.example.com
+               login entry https://jira.example.com/auth-gate: loaded from passbolt
+
 addresses
-  gitlab       http://127.0.0.1:7412 -> https://gitlab.example.com (basic, used by git)
+  gitlab       http://127.0.0.1:7412 -> https://gitlab.example.com (basic)
                login entry https://gitlab.example.com: loaded from store
-  tracker      http://127.0.0.1:7411 -> https://tracker.example.com (session behind a basic login)
-               login entry https://tracker.example.com: loaded from passbolt
-               gate entry https://tracker.example.com/auth-gate: loaded from passbolt
-               session: logged in
 ```
 
 `list` and `status` work for the configured user and for root.
@@ -295,7 +314,7 @@ foblet reads every item the connected account can see, of Passbolt's older and n
 
 | foblet asks for | Passbolt item that matches |
 | --- | --- |
-| an address, such as `https://tracker.example.com` | the item that has this address as its URI. Upper and lower case and a slash at the end do not matter. |
+| an address, such as `https://jira.example.com` | the item that has this address as its URI. Upper and lower case and a slash at the end do not matter. |
 | a name, such as `ssh-key` | the item with this name. Upper and lower case do not matter. |
 
 | part of the entry | where it is in the item |
@@ -307,8 +326,8 @@ foblet reads every item the connected account can see, of Passbolt's older and n
 So in Passbolt:
 
 - **A login** is an item whose URI is the service's address, with its username and password.
-- **A gate login** is an item whose URI is the service's address plus `/auth-gate`, with the
-  username and password that the login in front of the service takes.
+- **A front login** is an item whose URI is the address in the module file's `login`, with the
+  username and password that the sign-in takes.
 - **The SSH key** is an item named `ssh-key` (or whatever name is in `[ssh] keys`). Its password
   field holds the key's passphrase, and may be empty. Its description holds the whole private key
   file, from `-----BEGIN` to `-----END`.
@@ -331,26 +350,20 @@ account was deleted, foblet drops what it fetched.
   to sign through foblet.
 - **git over HTTPS:** nothing to do. Repos keep their remote URLs. Remove the old token from
   `~/.git-credentials`.
-- **A service behind a local address:** give the program the local address instead of the real
-  one, for example `http://127.0.0.1:7411`. foblet drops any login header and cookie the
-  program sends and adds the real login. It does not forward `TRACE` and `CONNECT` requests, or
-  a path with `..` in it. If the service sends the login back in an answer, foblet replaces it
-  with `x` characters. A program that insists on a username and a token can be
-  given any words.
-- **Links in answers:** a service writes links to itself into its JSON answers, such as where to
-  download an attachment. A JSON value that starts with the service's address gets the local
-  address in its place, so a program that follows the link stays logged in. In the JSON a program
-  sends, foblet puts the service's address back wherever a link with the local address stands, so
-  a link that is saved again is saved right. In an answer, text that mentions the address further in is not
-  changed, and neither is an answer that the service marks as a download (`Content-Disposition`).
-- **A program that must see the service's real host name:** some programs decide by the host name
-  what they talk to, such as the hosted or the self-hosted kind of a product.
-  Give such a program the real address with `http` in place of `https`, and the local address as
-  its HTTP proxy: `http://tracker.example.com` with the proxy `http://127.0.0.1:7411`. As a proxy, a local address forwards only its own
-  upstream and refuses every other host. Set it for that one program only, never as the proxy of
-  the whole session (`http_proxy`, `HTTP_PROXY`) or of a browser: a page in a browser that uses it
-  as its proxy could send requests with the login. If the program ignored the proxy setting, its requests would leave
-  for the service's port 80 with no login. To check, stop foblet and see that the program fails.
+- **A service through the service socket:** a module sends plain HTTP over
+  `/run/foblet/api.sock`, with the service's host in the `Host` header. foblet sends it on over
+  HTTPS. Two headers name the service login: `Foblet-Login` (`basic` or `bearer`, or a login that a
+  module adds) and `Foblet-Address`, the address of the entry. The login goes only to paths under
+  that address. A host behind a front login gets the front login too, and a request with neither
+  login is refused. foblet drops any login header, cookie and `Foblet-` header the caller sends,
+  never passes the service's `Set-Cookie`, trailers or 1xx answers back, does not forward `TRACE`, `CONNECT`, a protocol upgrade
+  or a path with `..` in it, and replaces a login that the service sends back with `x` characters.
+  It does not follow redirects. By hand, with `curl`:
+
+  ```sh
+  curl --unix-socket /run/foblet/api.sock -H 'Foblet-Login: bearer' \
+    -H 'Foblet-Address: https://gitlab.example.com' http://gitlab.example.com/api/v4/user
+  ```
 - **Another program that wants an SSH agent:** start it with
   `SSH_AUTH_SOCK=/run/foblet/ssh.sock`.
 
@@ -460,8 +473,7 @@ push to `main`; `sudo foblet update` uses the key built into the installed foble
 - **Anything that makes a user root defeats foblet.** A user in the `docker` group of a normal
   Docker install can become root. Rootless Docker closes that.
 - **Use is not limited.** A program of the configured user can use the key and the addresses for
-  anything they allow. foblet stops reading, not use. That includes misuse: a program that tries
-  can still find a way to end the shared session of a `session` login.
+  anything they allow. foblet stops reading, not use.
 - **Until Passbolt answers after a boot, entries from Passbolt are missing.** A request in the
   first 30 seconds waits for it. After that it fails until Passbolt answers, and then works with
   no restart. Entries in the store are there at once. If you need `ssh` to repair the Passbolt
@@ -477,7 +489,7 @@ push to `main`; `sudo foblet update` uses the key built into the installed foble
   sends their requests for a `git = true` host to the local address, which refuses them. With
   `sign_commits = true` their commits fail, because git tries to sign with a key they cannot use.
   A user's own git config wins over both. On a machine that other people use git on, leave
-  `sign_commits` and `git` off, or have them set their own. The `ssh` setting is for the configured
+  `sign_commits` off and add no local address, or have them set their own. The `ssh` setting is for the configured
   user only.
 - **Users from a directory service** (LDAP and the like) are found with `id -u`, which must work
   when the service starts.
