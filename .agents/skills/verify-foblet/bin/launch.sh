@@ -96,7 +96,7 @@ if [[ "$(docker inspect -f '{{index .Config.Labels "verify-foblet.stub"}}' "$pre
   docker rm -f "$prefix-stub" > /dev/null 2>&1 || true
   record container "$prefix-stub"
   docker run -d --name "$prefix-stub" --label "$label" --label "verify-foblet.stub=$stub_version" --network "$network" -e "PASSBOLT_IP=$passbolt_ip" \
-    --memory 128m -v "$tools:/tools:ro" -v "$run/certs:/certs:ro" -v "$run/data:/data" \
+    --memory 256m -v "$tools:/tools:ro" -v "$run/certs:/certs:ro" -v "$run/data:/data" \
     --entrypoint /tools/stub-start.sh "$image" > /dev/null
 fi
 stub_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$prefix-stub")

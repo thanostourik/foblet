@@ -46,7 +46,7 @@ Isolation level: full. Each run owns a Docker network with no way out (`--intern
   gone. `bin/doctor.sh` checks the labels, that MariaDB, Passbolt and the stub run and answer, the admin account, and
   that the run's foblet runs. `bin/after-feature.sh` removes the feature's boxes.
 - Memory limits (about 1.5 times the use after 30 boxes at once each set up a Passbolt account and five Jira calls):
-  MariaDB 512 MB (302 used, tmpfs data included), Passbolt 256 MB (127), stub 128 MB (12), each box 128 MB (21).
+  MariaDB 512 MB (302 used, tmpfs data included), Passbolt 256 MB (127), stub 256 MB (12 idle; it holds each request body, up to 32 MB, while it answers, so parallel big uploads need room), each box 128 MB (21).
 
 ## Sign-in and data
 
@@ -158,3 +158,6 @@ request: `stub requests <host>`.
   `<feature>.example.com` for the echo. Call `stub forget <host>` in `cleanup`.
 - After editing `/etc/foblet/foblet.toml` in a box, run `box root foblet apply`; after a module file, `foblet module add`.
 - A box's `foblet.service` log: `box root journalctl -u foblet -o cat`.
+- The run lives in the Docker of the session that ran `bin/verify up`. On TourikOS each T3 thread, delegated ones too,
+  has its own Docker: start recorders as subagents of that same session (Claude Code's `Agent` tool), never as
+  `delegate_task` threads, which see an empty Docker.

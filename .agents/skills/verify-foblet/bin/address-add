@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# address-add <name> <upstream> <port> <user> <secret> [basic|bearer]: in the feature's box (BOX picks another) store the
+# entry <upstream> (username <user>, secret <secret>; for bearer the user is ignored), add [address.<name>] to
+# /etc/foblet/foblet.toml with that port, the login kind and git = true, and run "foblet apply". The local address is then
+# http://127.0.0.1:<port>, usable by the box's user "dev".
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+name=${1:?usage: address-add <name> <upstream> <port> <user> <secret> [basic|bearer]} upstream=${2:?} port=${3:?} user=${4:?} secret=${5:?} login=${6:-basic}
+box=$VERIFY_SKILL/bin/box
+if [[ "$login" == bearer ]]; then
+  printf '%s\n' "$secret" | "$box" root foblet set "$upstream" --secret-file - > /dev/null
+else
+  printf '%s\n' "$secret" | "$box" root foblet set "$upstream" --username "$user" --secret-file - > /dev/null
+fi
+printf '\n[address.%s]\nupstream = "%s"\nport = %s\nlogin = "%s"\ngit = true\n' "$name" "$upstream" "$port" "$login" |
+  "$box" root sh -c 'cat >> /etc/foblet/foblet.toml'
+"$box" root foblet apply > /dev/null

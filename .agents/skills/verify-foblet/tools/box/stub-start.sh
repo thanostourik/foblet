@@ -8,6 +8,6 @@ ssh-keygen -A > /dev/null
 /usr/sbin/sshd
 self=$(hostname -i | cut -d' ' -f1)
 dnsmasq --no-resolv --no-hosts --user=root --log-facility=/tmp/dnsmasq.log \
-  --address="/example.com/$self" --address="/atlassian.net/$self" --address="/github.com/$self" \
+  --address="/example.com/$self" --address="/atlassian.net/$self" --address="/github.com/$self" --address="/media.atlassian.com/$self" \
   --address="/passbolt.example.com/$PASSBOLT_IP"
 exec /tools/upstream

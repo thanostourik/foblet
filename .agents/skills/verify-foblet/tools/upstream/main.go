@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -51,6 +52,13 @@ type jiraConfig struct {
 	Users      map[string]string `json:"users"`
 	Assignable []string          `json:"assignable"`
 	Front      string            `json:"front"`
+	// LoginMode makes the session login fail the way Jira can: forbidden, xsrfonly or cleared
+	LoginMode string `json:"loginMode"`
+	// ContentBase and SizeExtra let a recipe make attachment links point elsewhere or lie about their size
+	ContentBase string `json:"contentBase"`
+	SizeExtra   int    `json:"sizeExtra"`
+	// UploadAnswer changes how an attachment upload is answered: "numeric" or "bad"
+	UploadAnswer string `json:"uploadAnswer"`
 }
 
 type jiraHost struct {
@@ -105,6 +113,10 @@ type issue struct {
 	Assignee    string
 	Reporter    string
 	Labels      []string
+	Components  []string
+	Parent      string
+	Priority    string
+	NoPriority  bool
 	Created     string
 	Updated     string
 	Custom      map[string]json.RawMessage
@@ -136,8 +148,25 @@ func main() {
 	go func() {
 		log.Fatal(http.ListenAndServe(":8080", http.HandlerFunc(s.admin)))
 	}()
-	server := &http.Server{Addr: ":443", Handler: http.HandlerFunc(s.serve), ReadHeaderTimeout: 30 * time.Second}
-	log.Fatal(server.ListenAndServeTLS("/certs/server.crt", "/certs/server.key"))
+	// a name that starts with "h1-" is served over HTTP/1.1 only (HTTP/2 cannot carry a 101 answer)
+	certificate, err := tls.LoadX509KeyPair("/certs/server.crt", "/certs/server.key")
+	if err != nil {
+		log.Fatal(err)
+	}
+	base := &tls.Config{Certificates: []tls.Certificate{certificate}}
+	base.GetConfigForClient = func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+		if !strings.HasPrefix(strings.ToLower(hello.ServerName), "h1-") {
+			return nil, nil
+		}
+		only := base.Clone()
+		only.GetConfigForClient = nil
+		only.NextProtos = []string{"http/1.1"}
+		return only, nil
+	}
+	// plain HTTP on 80 for http://<name>.example.com upstreams, answered like 443
+	go func() { log.Println(http.ListenAndServe(":80", http.HandlerFunc(s.serve))) }()
+	server := &http.Server{Addr: ":443", Handler: http.HandlerFunc(s.serve), ReadHeaderTimeout: 30 * time.Second, TLSConfig: base}
+	log.Fatal(server.ListenAndServeTLS("", ""))
 }
 
 func hostOf(r *http.Request) string {
@@ -193,9 +222,62 @@ func echo(w http.ResponseWriter, r *http.Request, body []byte) {
 	if code, err := strconv.Atoi(q.Get("status")); err == nil {
 		status = code
 	}
+	// trailer=<Name>:<value> (repeatable) sends a trailer after the body
+	for _, trailer := range q["trailer"] {
+		if name, _, ok := strings.Cut(trailer, ":"); ok {
+			w.Header().Add("Trailer", strings.TrimSpace(name))
+		}
+	}
+	defer func() {
+		for _, trailer := range q["trailer"] {
+			if name, value, ok := strings.Cut(trailer, ":"); ok {
+				w.Header().Set(strings.TrimSpace(name), strings.TrimSpace(value))
+			}
+		}
+	}()
+	// cut=1 announces a longer body than it sends, then breaks the connection
+	if q.Get("cut") != "" {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Content-Length", "100000")
+		w.WriteHeader(status)
+		io.WriteString(w, "verify-cut-short-start ")
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	}
+	// garbage=<text> answers with a line that is not HTTP; trailerjunk=<text> answers 200 "hello" whose chunked body ends
+	// in a broken trailer line holding <text>. Both need HTTP/1.1 (an h1- host); the client's error quotes <text>.
+	for _, raw := range []string{"garbage", "trailerjunk"} {
+		text, ok := q[raw]
+		hijacker, can := w.(http.Hijacker)
+		if !ok || !can {
+			continue
+		}
+		conn, _, err := hijacker.Hijack()
+		if err != nil {
+			continue
+		}
+		if raw == "garbage" {
+			io.WriteString(conn, text[0]+"\r\n\r\n")
+		} else {
+			io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nBad Line "+text[0]+"\r\n\r\n")
+		}
+		conn.Close()
+		return
+	}
 	if text, ok := q["body"]; ok {
 		w.Header().Set("Content-Type", "text/plain")
+		if q.Has("notype") { // notype=1 sends no Content-Type at all
+			w.Header()["Content-Type"] = nil
+		}
 		w.WriteHeader(status)
+		// split=<n> sends the first n bytes, then the rest 300 ms later, as two separate writes
+		if n, err := strconv.Atoi(q.Get("split")); err == nil && n > 0 && n < len(text[0]) {
+			io.WriteString(w, text[0][:n])
+			w.(http.Flusher).Flush()
+			time.Sleep(300 * time.Millisecond)
+			io.WriteString(w, text[0][n:])
+			return
+		}
 		io.WriteString(w, text[0])
 		return
 	}
@@ -331,6 +413,10 @@ func (h *jiraHost) session(w http.ResponseWriter, r *http.Request, body []byte) 
 	case http.MethodPost:
 		var login struct{ Username, Password string }
 		json.Unmarshal(body, &login)
+		if h.config.LoginMode == "forbidden" {
+			jiraError(w, http.StatusForbidden, []string{"Captcha required"}, nil)
+			return
+		}
 		if want, ok := h.config.Users[login.Username]; !ok || want != login.Password {
 			h.failed++
 			jiraError(w, http.StatusUnauthorized, []string{"Login failed"}, nil)
@@ -339,7 +425,15 @@ func (h *jiraHost) session(w http.ResponseWriter, r *http.Request, body []byte) 
 		h.logins++
 		id := randomHex(16)
 		h.sessions[id] = login.Username
-		http.SetCookie(w, &http.Cookie{Name: "JSESSIONID", Value: id, Path: "/", HttpOnly: true, Secure: true})
+		switch h.config.LoginMode {
+		case "xsrfonly":
+			http.SetCookie(w, &http.Cookie{Name: "atlassian.xsrf.token", Value: "verify-xsrf", Path: "/", Secure: true})
+		case "cleared":
+			http.SetCookie(w, &http.Cookie{Name: "JSESSIONID", Value: id, Path: "/", HttpOnly: true, Secure: true})
+			http.SetCookie(w, &http.Cookie{Name: "JSESSIONID", Value: "", Path: "/", MaxAge: -1, Secure: true})
+		default:
+			http.SetCookie(w, &http.Cookie{Name: "JSESSIONID", Value: id, Path: "/", HttpOnly: true, Secure: true})
+		}
 		writeJSON(w, http.StatusOK, map[string]any{"session": map[string]string{"name": "JSESSIONID", "value": id},
 			"loginInfo": map[string]any{"loginCount": h.logins, "previousLoginTime": now()}})
 	case http.MethodGet:
@@ -584,7 +678,15 @@ func (h *jiraHost) issueRoute(w http.ResponseWriter, r *http.Request, is *issue,
 			a := attachment{ID: strconv.Itoa(20000 + len(s.files) + 1), Filename: header.Filename, Size: len(data), Mime: kind, Created: now(), Author: h.user(me)}
 			s.files[a.ID] = attachmentFile{host: host, name: a.Filename, mime: kind, data: data}
 			is.Attachments = append(is.Attachments, a)
-			added = append(added, h.renderAttachment(a, base))
+			rendered := h.renderAttachment(a, base)
+			switch h.config.UploadAnswer {
+			case "numeric":
+				id, _ := strconv.Atoi(a.ID)
+				rendered["id"], rendered["created"] = id, 1700000000000
+			case "bad":
+				rendered["id"] = map[string]int{"x": 1}
+			}
+			added = append(added, rendered)
 		}
 		if len(added) == 0 {
 			jiraError(w, http.StatusBadRequest, []string{"stub: no file field"}, nil)
@@ -632,6 +734,32 @@ func (h *jiraHost) apply(is *issue, fields map[string]json.RawMessage, creating 
 				continue
 			}
 			is.Labels = labels
+		case "priority":
+			var named struct{ Name string }
+			if string(raw) == "null" {
+				is.NoPriority, is.Priority = true, ""
+			} else if json.Unmarshal(raw, &named) != nil || named.Name == "" {
+				problems[id] = "Could not find valid 'name' for priority"
+			} else {
+				is.NoPriority, is.Priority = false, named.Name
+			}
+		case "components":
+			var list []struct{ Name string }
+			if json.Unmarshal(raw, &list) != nil {
+				problems[id] = "data was not an array"
+				continue
+			}
+			is.Components = nil
+			for _, c := range list {
+				is.Components = append(is.Components, c.Name)
+			}
+		case "parent":
+			var parent struct{ Key string }
+			if json.Unmarshal(raw, &parent) != nil || h.issues[strings.ToUpper(parent.Key)] == nil {
+				problems[id] = "Given parent issue does not exist"
+				continue
+			}
+			is.Parent = strings.ToUpper(parent.Key)
 		case "project", "issuetype":
 			if !creating {
 				problems[id] = "Field '" + id + "' cannot be set. It is not on the appropriate screen, or unknown."
@@ -723,10 +851,13 @@ func (h *jiraHost) link(w http.ResponseWriter, body []byte) {
 
 func (h *jiraHost) renderAttachment(a attachment, base string) map[string]any {
 	content := base + "/secure/attachment/" + a.ID + "/" + a.Filename
+	if h.config.ContentBase != "" {
+		content = h.config.ContentBase + "/secure/attachment/" + a.ID + "/" + a.Filename
+	}
 	if h.cloud {
 		content = base + "/rest/api/2/attachment/content/" + a.ID
 	}
-	return map[string]any{"id": a.ID, "self": base + "/rest/api/2/attachment/" + a.ID, "filename": a.Filename, "size": a.Size,
+	return map[string]any{"id": a.ID, "self": base + "/rest/api/2/attachment/" + a.ID, "filename": a.Filename, "size": a.Size + h.config.SizeExtra,
 		"mimeType": a.Mime, "created": a.Created, "author": a.Author, "content": content}
 }
 
@@ -735,12 +866,19 @@ func (h *jiraHost) render(is *issue, base string, full bool) map[string]any {
 		"summary":   is.Summary,
 		"status":    map[string]any{"name": is.Status, "statusCategory": map[string]string{"name": is.Status}},
 		"issuetype": map[string]any{"name": is.Type},
-		"priority":  map[string]any{"name": "Medium"},
 		"project":   map[string]any{"key": is.Project, "name": is.Project},
 		"assignee":  h.user(is.Assignee),
 		"reporter":  h.user(is.Reporter),
 		"created":   is.Created,
 		"updated":   is.Updated,
+	}
+	switch {
+	case is.NoPriority:
+		fields["priority"] = nil
+	case is.Priority != "":
+		fields["priority"] = map[string]any{"name": is.Priority}
+	default:
+		fields["priority"] = map[string]any{"name": "Medium"}
 	}
 	if is.Resolution != "" {
 		fields["resolution"] = map[string]any{"name": is.Resolution}
@@ -781,8 +919,22 @@ func (h *jiraHost) render(is *issue, base string, full bool) map[string]any {
 			links = append(links, entry)
 		}
 		fields["issuelinks"] = links
-		fields["subtasks"] = []any{}
-		fields["components"] = []any{}
+		subtasks := []map[string]any{}
+		for _, key := range h.order {
+			if sub := h.issues[key]; sub.Parent == is.Key {
+				subtasks = append(subtasks, map[string]any{"id": sub.ID, "key": sub.Key, "fields": map[string]any{"summary": sub.Summary,
+					"status": map[string]any{"name": sub.Status}, "issuetype": map[string]any{"name": sub.Type}}})
+			}
+		}
+		fields["subtasks"] = subtasks
+		components := []map[string]string{}
+		for _, name := range is.Components {
+			components = append(components, map[string]string{"name": name})
+		}
+		fields["components"] = components
+		if is.Parent != "" {
+			fields["parent"] = map[string]any{"key": is.Parent}
+		}
 		fields["customfield_99999"] = nil
 		for id, raw := range is.Custom {
 			fields[id] = raw
