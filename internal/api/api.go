@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -145,14 +146,14 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 		return route{}, http.StatusBadRequest, fmt.Errorf("there is no login %q, only %s", name, strings.Join(slices.Sorted(maps.Keys(logins)), ", "))
 	}
 	base, err := url.Parse(address)
-	if err != nil || base.Scheme != "https" || !module.ValidHost(base.Host) || base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
+	if err != nil || !forward.ValidAddress(base) {
 		return route{}, http.StatusBadRequest, fmt.Errorf("%s must look like https://host or https://host/path, got %q", addressHeader, address)
 	}
 	// a login goes only to the address of its own entry
 	if !forward.Covers(base, r.Host, r.URL.EscapedPath()) {
 		return route{}, http.StatusForbidden, fmt.Errorf("the login for %s is not sent to https://%s%s", address, r.Host, r.URL.EscapedPath())
 	}
-	if to.front != nil && kind.UsesAuthorization(address) {
+	if to.front != nil && kind.UsesAuthorization(base) {
 		return route{}, http.StatusBadRequest, fmt.Errorf("the module %q puts a front login on %s, which takes the Authorization header, so the login %q cannot be used there",
 			to.front.Name, r.Host, name)
 	}
@@ -160,18 +161,17 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 	if _, _, err := s.lookup(r.Context(), address); err != nil {
 		return route{}, http.StatusBadGateway, err
 	}
-	to.login = s.loginFor(name, kind, address)
+	to.login = s.loginFor(name, kind, base)
 	return to, 0, nil
 }
 
-func (s *Server) loginFor(name string, kind forward.Kind, written string) forward.Login {
+func (s *Server) loginFor(name string, kind forward.Kind, base *url.URL) forward.Login {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// the path as written: a service under a path may tell upper and lower case apart, and an
-	// entry is looked up by the address as it was written, escapes included
-	_, afterScheme, _ := strings.Cut(written, "://")
-	host, path, _ := strings.Cut(afterScheme, "/")
-	address := "https://" + strings.ToLower(host) + strings.TrimRight("/"+path, "/")
+	// entry is looked up by the address as it was written, escapes included. RawPath holds the
+	// path as written whenever that differs from Go's own escaping of it
+	address := "https://" + strings.ToLower(base.Host) + strings.TrimRight(cmp.Or(base.RawPath, base.EscapedPath()), "/")
 	key := madeKey{kind: name, address: address}
 	if s.made[key] == nil {
 		s.made[key] = kind.New(address, s.lookup)

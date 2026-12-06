@@ -2,6 +2,7 @@ package forward
 
 import (
 	"net/http"
+	"net/url"
 
 	"github.com/thanostourik/foblet/internal/entry"
 )
@@ -20,7 +21,7 @@ type Login interface {
 // needs that header for an address cannot be used there behind one.
 type Kind struct {
 	New               func(address string, lookup entry.Lookup) Login
-	UsesAuthorization func(address string) bool
+	UsesAuthorization func(address *url.URL) bool
 }
 
 var (
@@ -32,7 +33,7 @@ var (
 	}}
 )
 
-func always(string) bool { return true }
+func always(*url.URL) bool { return true }
 
 type tokenLogin struct {
 	address string

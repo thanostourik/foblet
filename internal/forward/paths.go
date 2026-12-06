@@ -24,3 +24,8 @@ func Covers(address *url.URL, host, path string) bool {
 	base := strings.TrimRight(address.EscapedPath(), "/")
 	return module.HostKey(address.Host) == module.HostKey(host) && (path == base || strings.HasPrefix(path, base+"/"))
 }
+
+func ValidAddress(address *url.URL) bool {
+	return address.Scheme == "https" && module.ValidHost(address.Host) && address.User == nil &&
+		address.RawQuery == "" && !address.ForceQuery && address.Fragment == ""
+}

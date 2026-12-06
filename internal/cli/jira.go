@@ -21,7 +21,6 @@ import (
 	"github.com/andygrunwald/go-jira"
 
 	"github.com/thanostourik/foblet/internal/forward"
-	"github.com/thanostourik/foblet/internal/module"
 )
 
 const jiraUsage = `usage: foblet jira --url <jira address> [--json] <command>
@@ -50,11 +49,7 @@ before a text or file name that starts with "-". The <value> of --field is JSON,
 username and secret of the entry for --url. Jira Cloud (*.atlassian.net) takes the entry's username
 as the account's email and its secret as an API token.`
 
-var (
-	searchFields = []string{"summary", "status", "issuetype", "priority", "assignee", "updated"}
-	shownFields  = append([]string{"resolution", "reporter", "created", "labels", "components", "parent", "description",
-		"issuelinks", "subtasks", "attachment", "comment"}, searchFields...)
-)
+var searchFields = []string{"summary", "status", "issuetype", "priority", "assignee", "updated"}
 
 type jiraRun struct {
 	url    string
@@ -71,27 +66,29 @@ func jiraCommand(args []string) error {
 	if err := top.Parse(args); err != nil {
 		return errReported
 	}
-	rest := top.Args()
-	if len(rest) > 1 && rest[0] == "attachment" {
-		rest = append([]string{rest[0] + " " + rest[1]}, rest[2:]...)
-	}
-	commands := map[string]func([]string) error{
-		"search":              run.search,
-		"view":                run.view,
-		"create":              run.create,
-		"edit":                run.edit,
-		"comment":             run.comment,
-		"transition":          run.transition,
-		"assign":              run.assign,
-		"link":                run.link,
-		"attachment download": run.download,
-		"attachment upload":   run.upload,
-		"api":                 run.api,
-	}
-	if len(rest) == 0 || commands[rest[0]] == nil {
+	return dispatch(top.Args(), map[string]func([]string) error{
+		"search":     run.search,
+		"view":       run.view,
+		"create":     run.create,
+		"edit":       run.edit,
+		"comment":    run.comment,
+		"transition": run.transition,
+		"assign":     run.assign,
+		"link":       run.link,
+		"attachment": run.attachment,
+		"api":        run.api,
+	})
+}
+
+func (j *jiraRun) attachment(args []string) error {
+	return dispatch(args, map[string]func([]string) error{"download": j.download, "upload": j.upload})
+}
+
+func dispatch(args []string, commands map[string]func([]string) error) error {
+	if len(args) == 0 || commands[args[0]] == nil {
 		return errors.New(jiraUsage)
 	}
-	return commands[rest[0]](rest[1:])
+	return commands[args[0]](args[1:])
 }
 
 func (j *jiraRun) flags(name string) *flag.FlagSet {
@@ -129,10 +126,10 @@ func (j *jiraRun) parse(flags *flag.FlagSet, args []string, usage string, valid 
 		return nil, errors.New("name the Jira with --url, such as --url https://jira.example.com")
 	}
 	base, err := url.Parse(strings.TrimRight(j.url, "/"))
-	if err != nil || base.Scheme != "https" || !module.ValidHost(base.Host) || base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
+	if err != nil || !forward.ValidAddress(base) {
 		return nil, fmt.Errorf("--url must look like https://jira.example.com or https://example.com/jira, got %q", j.url)
 	}
-	j.base, j.cloud = base, forward.JiraCloud(base.String())
+	j.base, j.cloud = base, forward.JiraCloud(base)
 	j.web = jiraHTTPClient(base)
 	j.client, err = jira.NewClient(j.web, base.String())
 	return positional, err
@@ -144,8 +141,7 @@ func text(value string) (string, error) {
 	if value != "-" {
 		return value, nil
 	}
-	data, err := io.ReadAll(os.Stdin)
-	return string(data), err
+	return readFile(value)
 }
 
 func (j *jiraRun) print(value any, plain func(w *tabwriter.Writer)) error {
@@ -278,44 +274,18 @@ func (j *jiraRun) search(args []string) error {
 	if *most < 1 {
 		return errors.New("--max must be 1 or more")
 	}
-	jql := positional[0]
 	var found []jira.Issue
 	var total *int
 	more := false
 	if j.cloud {
-		token := ""
-		for len(found) < *most {
-			page, response, err := j.client.Issue.SearchV2JQL(jql, &jira.SearchOptionsV2{NextPageToken: token,
-				MaxResults: min(*most-len(found), 100), Fields: searchFields})
-			if err != nil {
-				return jiraFailure(response, err)
-			}
-			found = append(found, page...)
-			// Jira Cloud may answer a page with no issues that is not the last one
-			more = !response.IsLast && response.NextPageToken != "" && response.NextPageToken != token
-			if !more {
-				break
-			}
-			token = response.NextPageToken
-		}
-		if len(found) > *most {
-			found, more = found[:*most], true
-		}
+		found, more, err = j.searchCloud(positional[0], *most)
 	} else {
-		for {
-			page, response, err := j.client.Issue.Search(jql, &jira.SearchOptions{StartAt: len(found),
-				MaxResults: min(*most-len(found), 100), Fields: searchFields})
-			if err != nil {
-				return jiraFailure(response, err)
-			}
-			found = append(found, page...)
-			total = &response.Total
-			if len(page) == 0 || len(found) >= *total || len(found) >= *most {
-				break
-			}
-		}
-		found = found[:min(len(found), *most)]
-		more = len(found) < *total
+		var count int
+		found, count, err = j.searchServer(positional[0], *most)
+		total, more = &count, len(found) < count
+	}
+	if err != nil {
+		return err
 	}
 	lines := make([]issueLine, 0, len(found))
 	for _, issue := range found {
@@ -339,6 +309,43 @@ func (j *jiraRun) search(args []string) error {
 			fmt.Fprintf(w, "%s\n", issueCount(len(lines)))
 		}
 	})
+}
+
+func (j *jiraRun) searchCloud(jql string, most int) (found []jira.Issue, more bool, err error) {
+	token := ""
+	seen := map[string]bool{token: true}
+	for {
+		page, response, err := j.client.Issue.SearchV2JQL(jql, &jira.SearchOptionsV2{NextPageToken: token,
+			MaxResults: min(most-len(found), 100), Fields: searchFields})
+		if err != nil {
+			return nil, false, jiraFailure(response, err)
+		}
+		found = append(found, page...)
+		// Jira Cloud may answer a page with no issues that is not the last one
+		more = !response.IsLast && !seen[response.NextPageToken]
+		if len(found) > most {
+			return found[:most], true, nil
+		}
+		if !more || len(found) == most {
+			return found, more, nil
+		}
+		token = response.NextPageToken
+		seen[token] = true
+	}
+}
+
+func (j *jiraRun) searchServer(jql string, most int) (found []jira.Issue, total int, err error) {
+	for {
+		page, response, err := j.client.Issue.Search(jql, &jira.SearchOptions{StartAt: len(found),
+			MaxResults: min(most-len(found), 100), Fields: searchFields})
+		if err != nil {
+			return nil, 0, jiraFailure(response, err)
+		}
+		found = append(found, page...)
+		if len(page) == 0 || len(found) >= response.Total || len(found) >= most {
+			return found[:min(len(found), most)], response.Total, nil
+		}
+	}
 }
 
 func issueCount(count int) string {
@@ -394,26 +401,35 @@ func (j *jiraRun) view(args []string) error {
 	if err != nil {
 		return err
 	}
-	var raw json.RawMessage
-	if err := j.do(http.MethodGet, issuePath(positional[0]), nil, &raw); err != nil {
-		return err
-	}
-	var issue jira.Issue
-	var sent struct {
+	var issue struct {
+		Key    string                     `json:"key"`
 		Fields map[string]json.RawMessage `json:"fields"`
 	}
-	if err := json.Unmarshal(raw, &issue); err != nil {
+	if err := j.do(http.MethodGet, issuePath(positional[0]), nil, &issue); err != nil {
 		return err
 	}
-	if err := json.Unmarshal(raw, &sent); err != nil {
-		return err
-	}
-	fields := issue.Fields
-	if fields == nil {
-		fields = &jira.IssueFields{}
+	fields := &jira.IssueFields{}
+	var embedded commentPage
+	shown := map[string]any{"summary": &fields.Summary, "status": &fields.Status, "issuetype": &fields.Type,
+		"priority": &fields.Priority, "assignee": &fields.Assignee, "updated": &fields.Updated,
+		"resolution": &fields.Resolution, "reporter": &fields.Reporter, "created": &fields.Created,
+		"labels": &fields.Labels, "components": &fields.Components, "parent": &fields.Parent,
+		"description": &fields.Description, "issuelinks": &fields.IssueLinks, "subtasks": &fields.Subtasks,
+		"attachment": &fields.Attachments, "comment": &embedded}
+	others := map[string]json.RawMessage{}
+	for id, value := range issue.Fields {
+		into, ok := shown[id]
+		switch {
+		case ok:
+			if err := json.Unmarshal(value, into); err != nil {
+				return fmt.Errorf("the field %s of %s: %w", id, issue.Key, err)
+			}
+		case string(value) != "null":
+			others[id] = value
+		}
 	}
 	out := issueOut{
-		issueLine:   lineOf(issue),
+		issueLine:   lineOf(jira.Issue{Key: issue.Key, Fields: fields}),
 		URL:         j.browse(issue.Key),
 		Resolution:  named(fields.Resolution, func(r *jira.Resolution) string { return r.Name }),
 		Reporter:    userOf(fields.Reporter),
@@ -426,7 +442,7 @@ func (j *jiraRun) view(args []string) error {
 		Subtasks:    []issueLine{},
 		Attachments: []attachmentOut{},
 		Comments:    []commentOut{},
-		Fields:      map[string]json.RawMessage{},
+		Fields:      others,
 	}
 	for _, component := range fields.Components {
 		out.Components = append(out.Components, component.Name)
@@ -449,18 +465,13 @@ func (j *jiraRun) view(args []string) error {
 		out.Attachments = append(out.Attachments, attachmentOut{ID: attachment.ID, Filename: attachment.Filename,
 			Size: attachment.Size, MimeType: attachment.MimeType, Created: whenText(attachment.Created), Author: userOf(attachment.Author)})
 	}
-	comments, err := j.allComments(issue, sent.Fields["comment"])
+	comments, err := j.allComments(issue.Key, embedded)
 	if err != nil {
 		return err
 	}
 	for _, comment := range comments {
 		out.Comments = append(out.Comments, commentOut{ID: comment.ID, Author: userOf(&comment.Author),
 			Created: whenText(comment.Created), Body: comment.Body})
-	}
-	for id, value := range sent.Fields {
-		if !slices.Contains(shownFields, id) && string(value) != "null" {
-			out.Fields[id] = value
-		}
 	}
 	return j.print(out, func(w *tabwriter.Writer) {
 		fmt.Fprintf(w, "%s  %s\n%s\n\n", out.Key, cell(out.Summary), out.URL)
@@ -507,25 +518,19 @@ func (j *jiraRun) view(args []string) error {
 	})
 }
 
-func (j *jiraRun) allComments(issue jira.Issue, sent json.RawMessage) ([]*jira.Comment, error) {
-	var embedded struct {
-		Comments []*jira.Comment `json:"comments"`
-		Total    int             `json:"total"`
-	}
-	if len(sent) > 0 {
-		if err := json.Unmarshal(sent, &embedded); err != nil {
-			return nil, err
-		}
-	}
+type commentPage struct {
+	Comments []*jira.Comment `json:"comments"`
+	Total    int             `json:"total"`
+}
+
+func (j *jiraRun) allComments(key string, embedded commentPage) ([]*jira.Comment, error) {
 	if len(embedded.Comments) >= embedded.Total {
 		return embedded.Comments, nil
 	}
 	var all []*jira.Comment
 	for len(all) < embedded.Total {
-		var page struct {
-			Comments []*jira.Comment `json:"comments"`
-		}
-		path := fmt.Sprintf("%s?startAt=%d&maxResults=100", issuePath(issue.Key, "comment"), len(all))
+		var page commentPage
+		path := fmt.Sprintf("%s?startAt=%d&maxResults=100", issuePath(key, "comment"), len(all))
 		if err := j.do(http.MethodGet, path, nil, &page); err != nil {
 			return nil, err
 		}
@@ -929,8 +934,12 @@ func (t textOrNumber) when() string {
 }
 
 func (j *jiraRun) attach(key, path string) ([]uploaded, error) {
-	// opening a named pipe would wait for a writer
-	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	// before opening it: opening a named pipe would wait for a writer
+	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a file", path)
 	}
 	file, err := os.Open(path)
@@ -938,13 +947,6 @@ func (j *jiraRun) attach(key, path string) ([]uploaded, error) {
 		return nil, err
 	}
 	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a file", path)
-	}
 	var head bytes.Buffer
 	form := multipart.NewWriter(&head)
 	if _, err := form.CreateFormFile("file", filepath.Base(path)); err != nil {

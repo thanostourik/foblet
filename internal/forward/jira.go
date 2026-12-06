@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -30,18 +29,32 @@ const (
 	replayLimit  = 16 << 20
 	// the token Jira's pages read to send forms back; it is no login, and pages break without it
 	jiraXSRFCookie = "atlassian.xsrf.token"
+	noneEnded      = -1
 )
 
-var Jira = Kind{UsesAuthorization: JiraCloud, New: func(address string, lookup entry.Lookup) Login {
-	if JiraCloud(address) {
-		return &tokenLogin{address: address, lookup: lookup}
-	}
-	return &jiraSession{address: address, lookup: lookup}
-}}
+var Jira = jiraKind()
 
-func JiraCloud(address string) bool {
-	parsed, err := url.Parse(address)
-	return err == nil && strings.HasSuffix(strings.ToLower(parsed.Hostname()), ".atlassian.net")
+func jiraKind() Kind {
+	var mu sync.Mutex
+	byEntry := map[string]*entryLogin{}
+	return Kind{UsesAuthorization: JiraCloud, New: func(address string, lookup entry.Lookup) Login {
+		// loginFor builds the address from a URL it has parsed
+		base, _ := url.Parse(address)
+		if JiraCloud(base) {
+			return &tokenLogin{address: address, lookup: lookup}
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		key := entry.Normalize(address)
+		if byEntry[key] == nil {
+			byEntry[key] = &entryLogin{}
+		}
+		return &jiraSession{address: address, sessionPath: PathSegments(base.Path + jiraSessionPath), lookup: lookup, entry: byEntry[key]}
+	}}
+}
+
+func JiraCloud(address *url.URL) bool {
+	return strings.HasSuffix(strings.ToLower(address.Hostname()), ".atlassian.net")
 }
 
 var (
@@ -52,29 +65,33 @@ var (
 )
 
 type jiraSession struct {
-	address string
-	lookup  entry.Lookup
+	address     string
+	sessionPath []string
+	lookup      entry.Lookup
+	entry       *entryLogin
 
-	loginMu sync.Mutex
+	mu      sync.Mutex
+	session session
+}
 
-	mu       sync.Mutex
-	session  session
-	rejected rejection
+// The spellings of one address, such as /Jira and /jira, share their entry, so they log in one at
+// a time and share the pause after a refused login.
+type entryLogin struct {
+	mu    sync.Mutex
+	pause pause
+}
+
+type pause struct {
+	with  entry.Entry
+	until time.Time
+	err   error
 }
 
 type session struct {
-	cookies       map[string]string
-	secretCookies []string
-	generation    int
-	madeWith      entry.Entry
-	since         time.Time
-}
-
-type rejection struct {
-	with       entry.Entry
-	at         time.Time
-	err        error
-	wrongLogin bool
+	cookies    map[string]string
+	generation int
+	madeWith   entry.Entry
+	since      time.Time
 }
 
 func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []string, error) {
@@ -82,33 +99,27 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 	if err != nil {
 		return nil, nil, err
 	}
-	sent := map[string]bool{}
-	secrets := func() []string {
-		values := []string{using.Secret}
-		for value := range sent {
-			values = append(values, value)
-		}
-		return append(values, j.sessionCookieValues()...)
-	}
+	secrets := []string{using.Secret}
 	// a program's own login attempt would count as a failed login of the real account, and its
 	// logout would end the session for every other program
 	if j.isOwnLogin(r) {
-		return nil, secrets(), errOwnLogin
+		return nil, secrets, errOwnLogin
 	}
 	var body []byte
 	replayable := true
 	if r.Body != nil {
 		if body, err = io.ReadAll(io.LimitReader(r.Body, replayLimit+1)); err != nil {
-			return nil, secrets(), err
+			return nil, secrets, err
 		}
 		replayable = len(body) <= replayLimit
 	}
-	if _, err := j.ensureSession(r.Context(), using, 0, send); err != nil {
-		return nil, secrets(), err
+	if _, err := j.ensureSession(r.Context(), using, noneEnded, send); err != nil {
+		return nil, secrets, err
 	}
-	response, generation, err := j.send(r, using, body, replayable, send, sent)
+	response, generation, sent, err := j.send(r, using, body, replayable, send)
+	secrets = append(secrets, sent...)
 	if err != nil {
-		return nil, secrets(), err
+		return nil, secrets, err
 	}
 	reading := r.Method == http.MethodGet || r.Method == http.MethodHead
 	refused := response.StatusCode >= 400 && response.StatusCode < 500
@@ -118,53 +129,56 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 		renewed, err := j.ensureSession(r.Context(), using, generation, send)
 		if err != nil {
 			response.Body.Close()
-			return nil, secrets(), err
-		}
-		if renewed != generation && !replayable {
-			response.Body.Close()
-			return nil, secrets(), errResend
+			return nil, secrets, err
 		}
 		if renewed != generation {
 			io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 			response.Body.Close()
-			if response, generation, err = j.send(r, using, body, replayable, send, sent); err != nil {
-				return nil, secrets(), err
+			if !replayable {
+				return nil, secrets, errResend
+			}
+			response, generation, sent, err = j.send(r, using, body, replayable, send)
+			secrets = append(secrets, sent...)
+			if err != nil {
+				return nil, secrets, err
 			}
 		}
 		// a visitor's answer, such as no issues, must not pass for the user's
-		if sessionEnded(response) && response.StatusCode < 400 {
+		if reading && sessionEnded(response) && response.StatusCode < 400 {
 			response.Body.Close()
-			return nil, secrets(), errAnonymous
+			return nil, secrets, errAnonymous
 		}
 	}
 	j.keepCookies(response, generation)
-	return response, secrets(), nil
+	for _, cookie := range response.Cookies() {
+		if cookie.Name != jiraXSRFCookie {
+			secrets = append(secrets, cookie.Value)
+		}
+	}
+	return response, secrets, nil
 }
 
 func (j *jiraSession) isOwnLogin(r *http.Request) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return false
 	}
-	base, _ := url.Parse(j.address)
-	segments, own := PathSegments(r.URL.Path), PathSegments(base.Path+jiraSessionPath)
-	if len(segments) != len(own) {
+	segments := PathSegments(r.URL.Path)
+	if len(segments) != len(j.sessionPath) {
 		return false
 	}
 	// Jira also answers /rest/auth/latest/session, and any version number in that place
-	version := len(own) - 2
-	return slices.EqualFunc(segments[:version], own[:version], strings.EqualFold) && strings.EqualFold(segments[version+1], own[version+1])
+	version := len(j.sessionPath) - 2
+	return slices.EqualFunc(segments[:version], j.sessionPath[:version], strings.EqualFold) &&
+		strings.EqualFold(segments[version+1], j.sessionPath[version+1])
 }
 
 func (j *jiraSession) ensureSession(ctx context.Context, using entry.Entry, ended int, send Send) (int, error) {
-	j.loginMu.Lock()
-	defer j.loginMu.Unlock()
+	j.entry.mu.Lock()
+	defer j.entry.mu.Unlock()
 	j.mu.Lock()
-	current, loggedIn := j.session, len(j.session.cookies) > 0
-	if j.rejected.with != using {
-		j.rejected = rejection{}
-	}
+	current := j.session
 	j.mu.Unlock()
-	if loggedIn && current.madeWith == using {
+	if len(current.cookies) > 0 && current.madeWith == using {
 		// callers that saw the same session end share one new login
 		if current.generation != ended || time.Since(current.since) < youngSession {
 			return current.generation, nil
@@ -178,97 +192,76 @@ func (j *jiraSession) ensureSession(ctx context.Context, using entry.Entry, ende
 	loginCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	cookies, err := j.login(loginCtx, using, send)
-	if err != nil {
-		// the ended session's cookies would still be sent, past the pause of a refused login
-		j.mu.Lock()
-		j.session = session{generation: current.generation + 1}
-		j.mu.Unlock()
-		return 0, err
-	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	j.session = session{cookies: map[string]string{}, generation: current.generation + 1, madeWith: using, since: time.Now()}
-	for _, cookie := range cookies {
-		j.session.cookies[cookie.Name] = cookie.Value
-		if cookie.Name != jiraXSRFCookie {
-			j.session.secretCookies = append(j.session.secretCookies, cookie.Name)
-		}
+	// a failed login ends the session too, or its cookies would still be sent past the pause
+	j.session = session{cookies: cookies, generation: current.generation + 1, madeWith: using, since: time.Now()}
+	if err != nil {
+		return 0, err
 	}
 	return j.session.generation, nil
 }
 
-func (j *jiraSession) login(ctx context.Context, using entry.Entry, send Send) ([]*http.Cookie, error) {
-	j.mu.Lock()
-	rejected := j.rejected
-	j.mu.Unlock()
-	if rejected.err != nil && rejected.with == using {
-		if rejected.wrongLogin && time.Since(rejected.at) < wrongLoginPause {
-			return nil, fmt.Errorf("%w (not tried again until that entry changes, or for an hour)", rejected.err)
-		}
-		if time.Since(rejected.at) < failedLoginPause {
-			return nil, fmt.Errorf("%w (not tried again for a minute)", rejected.err)
-		}
+func (j *jiraSession) login(ctx context.Context, using entry.Entry, send Send) (map[string]string, error) {
+	paused := j.entry.pause
+	if paused.with == using && time.Now().Before(paused.until) {
+		return nil, paused.err
 	}
+	cookies, wrongLogin, err := j.postLogin(ctx, using, send)
+	switch {
+	case err == nil:
+		j.entry.pause = pause{}
+		return cookies, nil
+	case wrongLogin:
+		err = fmt.Errorf("%w (not tried again until that entry changes, or for an hour)", err)
+		j.entry.pause = pause{with: using, until: time.Now().Add(wrongLoginPause), err: err}
+	default:
+		err = fmt.Errorf("%w (not tried again for a minute)", err)
+		j.entry.pause = pause{with: using, until: time.Now().Add(failedLoginPause), err: err}
+	}
+	return nil, err
+}
 
+func (j *jiraSession) postLogin(ctx context.Context, using entry.Entry, send Send) (cookies map[string]string, wrongLogin bool, err error) {
 	payload, err := json.Marshal(map[string]string{"username": using.Username, "password": using.Secret})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, j.address+jiraSessionPath, bytes.NewReader(payload))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "application/json")
 	// send is the transport itself, not a client: a redirect must never carry the password elsewhere
 	response, err := send(request)
 	if err != nil {
-		err = fmt.Errorf("the login at %s failed: %w", request.URL.Host, err)
-		j.mu.Lock()
-		j.rejected = rejection{with: using, at: time.Now(), err: err}
-		j.mu.Unlock()
-		return nil, err
+		return nil, false, fmt.Errorf("the login at %s failed: %w", request.URL.Host, err)
 	}
 	defer response.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<16))
-	live := map[string]*http.Cookie{}
+	switch response.StatusCode {
+	case http.StatusUnauthorized:
+		return nil, true, fmt.Errorf("%s rejected the login: check the entry for %s", request.URL.Host, j.address)
+	case http.StatusForbidden:
+		return nil, true, fmt.Errorf("%s refused the login (403), as Jira does once it asks for a CAPTCHA after failed logins: "+
+			"check the entry for %s, and sign in once in a browser", request.URL.Host, j.address)
+	}
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return nil, false, fmt.Errorf("the login at %s failed (%d)", request.URL.Host, response.StatusCode)
+	}
+	cookies = map[string]string{}
 	for _, cookie := range response.Cookies() {
 		if cleared(cookie) {
-			delete(live, cookie.Name)
+			delete(cookies, cookie.Name)
 		} else {
-			live[cookie.Name] = cookie
+			cookies[cookie.Name] = cookie.Value
 		}
 	}
-	_, xsrf := live[jiraXSRFCookie]
-	var refused error
-	wrongLogin := false
-	switch {
-	case response.StatusCode < 200 || response.StatusCode > 299:
-		refused, wrongLogin = j.loginFailure(request.URL.Host, response.StatusCode)
-	case len(live) == 0 || xsrf && len(live) == 1:
-		refused = fmt.Errorf("the login at %s%s returned no session cookie", request.URL.Host, request.URL.Path)
+	if _, xsrf := cookies[jiraXSRFCookie]; len(cookies) == 0 || xsrf && len(cookies) == 1 {
+		return nil, false, fmt.Errorf("the login at %s%s returned no session cookie", request.URL.Host, request.URL.Path)
 	}
-	if refused != nil {
-		j.mu.Lock()
-		j.rejected = rejection{with: using, at: time.Now(), err: refused, wrongLogin: wrongLogin}
-		j.mu.Unlock()
-		return nil, refused
-	}
-	j.mu.Lock()
-	j.rejected = rejection{}
-	j.mu.Unlock()
-	return slices.Collect(maps.Values(live)), nil
-}
-
-func (j *jiraSession) loginFailure(host string, status int) (err error, wrongLogin bool) {
-	switch status {
-	case http.StatusUnauthorized:
-		return fmt.Errorf("%s rejected the login: check the entry for %s", host, j.address), true
-	case http.StatusForbidden:
-		return fmt.Errorf("%s refused the login (403), as Jira does once it asks for a CAPTCHA after failed logins: "+
-			"check the entry for %s, and sign in once in a browser", host, j.address), true
-	}
-	return fmt.Errorf("the login at %s failed (%d)", host, status), false
+	return cookies, false, nil
 }
 
 // Jira answers a request whose session has ended as it answers a visitor: with less data, and
@@ -278,7 +271,7 @@ func sessionEnded(response *http.Response) bool {
 		strings.EqualFold(strings.TrimSpace(response.Header.Get("X-AUSERNAME")), "anonymous")
 }
 
-func (j *jiraSession) send(r *http.Request, using entry.Entry, body []byte, replayable bool, send Send, sent map[string]bool) (*http.Response, int, error) {
+func (j *jiraSession) send(r *http.Request, using entry.Entry, body []byte, replayable bool, send Send) (response *http.Response, generation int, secrets []string, err error) {
 	out := r.Clone(r.Context())
 	switch {
 	case r.Body == nil:
@@ -301,21 +294,21 @@ func (j *jiraSession) send(r *http.Request, using entry.Entry, body []byte, repl
 	j.mu.Lock()
 	if len(j.session.cookies) == 0 || j.session.madeWith != using {
 		j.mu.Unlock()
-		return nil, 0, errNoSession
+		return nil, 0, nil, errNoSession
 	}
-	generation := j.session.generation
+	generation = j.session.generation
 	pairs := make([]string, 0, len(j.session.cookies))
 	for name, value := range j.session.cookies {
 		pairs = append(pairs, name+"="+value)
-		if slices.Contains(j.session.secretCookies, name) {
-			sent[value] = true
+		if name != jiraXSRFCookie {
+			secrets = append(secrets, value)
 		}
 	}
 	j.mu.Unlock()
 	sort.Strings(pairs)
 	out.Header.Set("Cookie", strings.Join(pairs, "; "))
-	response, err := send(out)
-	return response, generation, err
+	response, err = send(out)
+	return response, generation, secrets, err
 }
 
 func (j *jiraSession) keepCookies(response *http.Response, sentWith int) {
@@ -330,23 +323,10 @@ func (j *jiraSession) keepCookies(response *http.Response, sentWith int) {
 			delete(j.session.cookies, cookie.Name)
 		} else {
 			j.session.cookies[cookie.Name] = cookie.Value
-			if cookie.Name != jiraXSRFCookie && !slices.Contains(j.session.secretCookies, cookie.Name) {
-				j.session.secretCookies = append(j.session.secretCookies, cookie.Name)
-			}
 		}
 	}
 }
 
 func cleared(cookie *http.Cookie) bool {
 	return cookie.MaxAge < 0 || cookie.Value == "" || (cookie.MaxAge == 0 && !cookie.Expires.IsZero() && !cookie.Expires.After(time.Now()))
-}
-
-func (j *jiraSession) sessionCookieValues() []string {
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	values := make([]string, 0, len(j.session.secretCookies))
-	for _, name := range j.session.secretCookies {
-		values = append(values, j.session.cookies[name])
-	}
-	return values
 }
