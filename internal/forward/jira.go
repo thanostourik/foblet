@@ -175,16 +175,15 @@ func (j *jiraSession) isOwnLogin(r *http.Request) bool {
 }
 
 func (j *jiraSession) ensureSession(ctx context.Context, using entry.Entry, ended int, send Send) (int, error) {
+	if current, usable := j.current(using, ended); usable {
+		return current.generation, nil
+	}
 	j.entry.mu.Lock()
 	defer j.entry.mu.Unlock()
-	j.mu.Lock()
-	current, loggedIn := j.session, len(j.session.cookies) > 0
-	j.mu.Unlock()
-	if loggedIn && current.madeWith == using {
-		// callers that saw the same session end share one new login
-		if current.generation != ended || time.Since(current.since) < youngSession {
-			return current.generation, nil
-		}
+	// callers that saw the same session end share one new login
+	current, usable := j.current(using, ended)
+	if usable {
+		return current.generation, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return 0, err
@@ -207,6 +206,14 @@ func (j *jiraSession) ensureSession(ctx context.Context, using entry.Entry, ende
 		return 0, err
 	}
 	return j.session.generation, nil
+}
+
+func (j *jiraSession) current(using entry.Entry, ended int) (current session, usable bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	usable = len(j.session.cookies) > 0 && j.session.madeWith == using &&
+		(j.session.generation != ended || time.Since(j.session.since) < youngSession)
+	return j.session, usable
 }
 
 func (j *jiraSession) login(ctx context.Context, using entry.Entry, send Send) (map[string]string, error) {
