@@ -288,11 +288,11 @@ foblet jira --url https://jira.example.com search 'assignee = currentUser() AND 
   as plain text (Jira's wiki markup).
 - **Self-hosted Jira** logs in with a session, from the entry's username and password. The session
   stays in the service, and foblet logs in again when Jira ends it. A program's own login or logout
-  at `/rest/auth/1/session` is refused, so it can't end the session or count as a failed login. A
+  at `/rest/auth/1/session` (or `latest` in place of `1`) is refused, so it can't end the session or count as a failed login. A
   host behind a front login gets that login too.
 - **Jira Cloud** (`*.atlassian.net`) logs in with the entry's username as the account's email and
   its secret as an API token.
-- A redirect is followed only for a `GET`, at most 10 times, and never from `https` to `http`. A
+- A redirect is followed only for a `GET` with no body, at most 10 times, and never from `https` to `http`. A
   redirect to another host, such as Jira Cloud's attachment downloads, goes there directly, with no
   login.
 
