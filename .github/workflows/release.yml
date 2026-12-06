@@ -25,6 +25,14 @@ jobs:
             exit 1
           fi
 
+      - name: Check the release key
+        run: |
+          described=$(openssl pkey -pubin -in internal/cli/release-key.pem -noout -text || true)
+          if [[ "$described" != "ED25519 Public-Key:"* ]]; then
+            echo "::error::internal/cli/release-key.pem is not an Ed25519 public key: foblet update could not check any later release"
+            exit 1
+          fi
+
       - name: Build
         run: |
           for arch in amd64 arm64; do

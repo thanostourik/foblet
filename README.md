@@ -35,12 +35,12 @@ credential itself. It starts at boot, so everything works after a reboot with no
 foblet needs a Linux with systemd, on amd64 or arm64. `ssh` needs OpenSSH, and the git parts need
 git.
 
-Download the latest release into an empty folder and check it before you run it. The check needs
+Download the latest release into a new empty folder and check it before you run it. The check needs
 `curl` and OpenSSL 3.0 or newer (Ubuntu 22.04 and Linux Mint 21 on); with an older one, build foblet
 yourself as described below:
 
 ```sh
-mkdir foblet-download && cd foblet-download
+cd "$(mktemp -d)"
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 base=https://github.com/thanostourik/foblet/releases/latest/download
 curl -fsSL --remote-name-all "$base/foblet-linux-$arch" "$base/SHA256SUMS" "$base/SHA256SUMS.sig" \
@@ -392,7 +392,10 @@ your own computer, not on a machine where agents work:
    `-----END PRIVATE KEY-----`. You copy it twice below.
 2. Back it up in Passbolt: **Create**, **New password**. Name: `foblet release signing key`. Leave
    URI, username and password empty. Paste the three lines into the description (the encrypted
-   one, called note in newer Passbolt). Save.
+   one, called note in newer Passbolt). Save. foblet fetches every item its Passbolt account can
+   see, so on each machine connected to this account the key also sits in the memory of
+   `foblet.service`, where root can read it (on the desktop, the `docker` group too). If that is
+   too much, keep the backup in a Passbolt account that no foblet connects to.
 3. Make the `release` environment on GitHub: open
    `https://github.com/thanostourik/foblet/settings/environments`, click **New environment**, name
    it `release`, click **Configure environment**. On that page:
