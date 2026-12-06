@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -29,6 +30,7 @@ const (
 var logins = map[string]forward.Kind{
 	"basic":  forward.Basic,
 	"bearer": forward.Bearer,
+	"jira":   forward.Jira,
 }
 
 var hopByHop = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
@@ -144,16 +146,14 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 		return route{}, http.StatusBadRequest, fmt.Errorf("there is no login %q, only %s", name, strings.Join(slices.Sorted(maps.Keys(logins)), ", "))
 	}
 	base, err := url.Parse(address)
-	if err != nil || base.Scheme != "https" || !module.ValidHost(base.Host) || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+	if err != nil || !forward.ValidAddress(base) {
 		return route{}, http.StatusBadRequest, fmt.Errorf("%s must look like https://host or https://host/path, got %q", addressHeader, address)
 	}
 	// a login goes only to the address of its own entry
-	basePath := strings.TrimRight(base.EscapedPath(), "/")
-	path := r.URL.EscapedPath()
-	if module.HostKey(base.Host) != module.HostKey(r.Host) || (path != basePath && !strings.HasPrefix(path, basePath+"/")) {
-		return route{}, http.StatusForbidden, fmt.Errorf("the login for %s is not sent to https://%s%s", address, r.Host, path)
+	if !forward.Covers(base, r.Host, r.URL.EscapedPath()) {
+		return route{}, http.StatusForbidden, fmt.Errorf("the login for %s is not sent to https://%s%s", address, r.Host, r.URL.EscapedPath())
 	}
-	if to.front != nil && kind.UsesAuthorization {
+	if to.front != nil && kind.UsesAuthorization(base) {
 		return route{}, http.StatusBadRequest, fmt.Errorf("the module %q puts a front login on %s, which takes the Authorization header, so the login %q cannot be used there",
 			to.front.Name, r.Host, name)
 	}
@@ -161,13 +161,17 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 	if _, _, err := s.lookup(r.Context(), address); err != nil {
 		return route{}, http.StatusBadGateway, err
 	}
-	to.login = s.loginFor(name, kind, entry.Normalize(address))
+	to.login = s.loginFor(name, kind, base)
 	return to, 0, nil
 }
 
-func (s *Server) loginFor(name string, kind forward.Kind, address string) forward.Login {
+func (s *Server) loginFor(name string, kind forward.Kind, base *url.URL) forward.Login {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// the path as written: a service under a path may tell upper and lower case apart, and an
+	// entry is looked up by the address as it was written, escapes included. RawPath holds the
+	// path as written whenever that differs from Go's own escaping of it
+	address := "https://" + strings.ToLower(base.Host) + strings.TrimRight(cmp.Or(base.RawPath, base.EscapedPath()), "/")
 	key := madeKey{kind: name, address: address}
 	if s.made[key] == nil {
 		s.made[key] = kind.New(address, s.lookup)
@@ -185,11 +189,17 @@ func (s *Server) send(r *http.Request, to route) (*http.Response, error) {
 		if err != nil {
 			return nil, fmt.Errorf("the front login of the module %q: %w", to.front.Name, err)
 		}
-		secrets = append(secrets, front.Secret, forward.BasicValue(front.Username, front.Secret))
+		frontSecrets := []string{front.Secret, forward.BasicValue(front.Username, front.Secret)}
+		secrets = append(secrets, frontSecrets...)
 		send = func(r *http.Request) (*http.Response, error) {
 			withFront := r.Clone(r.Context())
 			withFront.SetBasicAuth(front.Username, front.Secret)
-			return s.roundTrip(withFront)
+			response, err := s.roundTrip(withFront)
+			// a login may keep this error after the front login's entry has changed
+			if err != nil {
+				return nil, forward.HideInError(err, frontSecrets...)
+			}
+			return response, nil
 		}
 	}
 	var response *http.Response

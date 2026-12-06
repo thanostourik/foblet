@@ -29,6 +29,15 @@ type Front struct {
 	Type  string   `toml:"type"`
 }
 
+type Official struct {
+	Name    string
+	Summary string
+}
+
+var Officials = []Official{
+	{Name: "jira", Summary: `"foblet jira": a session login on self-hosted Jira, the email and API token on Jira Cloud`},
+}
+
 var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 func NameOf(path string) (string, error) {
@@ -38,6 +47,10 @@ func NameOf(path string) (string, error) {
 		return "", fmt.Errorf("a module file is named <name>.toml, with lower case letters, digits, - and _ in the name, got %q", base)
 	}
 	return name, nil
+}
+
+func IsOfficial(name string) bool {
+	return slices.ContainsFunc(Officials, func(o Official) bool { return o.Name == name })
 }
 
 func ValidName(name string) bool {

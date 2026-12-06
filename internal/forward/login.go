@@ -2,6 +2,7 @@ package forward
 
 import (
 	"net/http"
+	"net/url"
 
 	"github.com/thanostourik/foblet/internal/entry"
 )
@@ -17,20 +18,22 @@ type Login interface {
 }
 
 // A Kind is one way of logging in. A front login takes the Authorization header, so a Kind that
-// needs that header cannot be used behind one.
+// needs that header for an address cannot be used there behind one.
 type Kind struct {
 	New               func(address string, lookup entry.Lookup) Login
-	UsesAuthorization bool
+	UsesAuthorization func(address *url.URL) bool
 }
 
 var (
-	Basic = Kind{UsesAuthorization: true, New: func(address string, lookup entry.Lookup) Login {
+	Basic = Kind{UsesAuthorization: always, New: func(address string, lookup entry.Lookup) Login {
 		return &tokenLogin{address: address, lookup: lookup}
 	}}
-	Bearer = Kind{UsesAuthorization: true, New: func(address string, lookup entry.Lookup) Login {
+	Bearer = Kind{UsesAuthorization: always, New: func(address string, lookup entry.Lookup) Login {
 		return &tokenLogin{address: address, lookup: lookup, bearer: true}
 	}}
 )
+
+func always(*url.URL) bool { return true }
 
 type tokenLogin struct {
 	address string

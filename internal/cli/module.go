@@ -37,6 +37,9 @@ func addModule(path string) error {
 	if err != nil {
 		return err
 	}
+	if module.IsOfficial(name) {
+		return fmt.Errorf("%q is the name of an official module, built into foblet: give the file another name", name)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -82,6 +85,9 @@ func listModules() error {
 	installed, err := module.Load(config.ModulesDir)
 	if err != nil {
 		return err
+	}
+	for _, official := range module.Officials {
+		fmt.Printf("%-12s official, %s\n", official.Name, official.Summary)
 	}
 	for _, found := range installed {
 		fmt.Printf("%-12s %s front login for %s, with the entry %s\n", found.Name, found.Front.Type,

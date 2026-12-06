@@ -27,9 +27,10 @@ credential itself. It starts at boot, so everything works after a reboot with no
 - **The service socket.** `/run/foblet/api.sock`. A module, such as a `foblet` command for one
   service, sends its HTTP requests here. The service adds the logins, sends the request to the
   service over HTTPS, and returns the answer without any login in it.
-- **Modules.** What foblet knows about one kind of service. A custom module is a file for something
-  specific to one company, such as the sign-in in front of its services (a front login). It is
-  installed with `sudo foblet module add`.
+- **Modules.** What foblet knows about one kind of service. An official module is built into
+  foblet, for a product many companies use: `jira` is the first. A custom module is a file for
+  something specific to one company, such as the sign-in in front of its services (a front login).
+  It is installed with `sudo foblet module add`.
 - **Local addresses.** An address on the machine, such as `http://127.0.0.1:7412`, that stands for
   one git server. git sends its requests there, and they are forwarded with the login added.
 - **One user.** Only the user named in the config file may use the signer, the service socket and
@@ -220,7 +221,8 @@ already saved the public half of that same key, the signing settings stay as the
 ### `sudo foblet module add <file>`
 
 Installs a custom module file into `/etc/foblet/modules/` and tells the running service to read it.
-The file is named `<name>.toml`, and its name is the module's name. Today a module file describes one
+The file is named `<name>.toml`, and its name is the module's name, which can't be the name of an
+official module. Today a module file describes one
 thing, a front login: a sign-in in front of some services, such as a company's sign-in proxy, that
 takes a username and password of its own with every request.
 
@@ -248,11 +250,52 @@ Removes the custom module with that name, and tells the running service.
 
 ### `foblet module list`
 
-Prints each custom module with what it does.
+Prints each official and custom module with what it does.
 
 ```text
+jira         official, "foblet jira": a session login on self-hosted Jira, the email and API token on Jira Cloud
 signin       basic front login for jira.example.com, with the entry https://jira.example.com/auth-gate
 ```
+
+### `foblet jira --url <jira address> [--json] <command>`
+
+Uses a Jira with the login of the entry whose address is `--url`. The command runs as you and
+holds no secret: it sends its requests over the service socket, and the service adds the login.
+
+```sh
+foblet jira --url https://jira.example.com search 'assignee = currentUser() AND resolution = Unresolved'
+```
+
+| command | what it does |
+| --- | --- |
+| `search <jql> [--max <n>]` | the issues that match, at most 50 unless `--max` says otherwise |
+| `view <key>` | one issue, with its links, attachments and comments |
+| `create --project <key> --type <name> --summary <text> [--description <text>] [--field <id>=<value>]...` | a new issue |
+| `edit <key> [--summary <text>] [--description <text>] [--field <id>=<value>]...` | changes fields |
+| `comment <key> <text>` | adds a comment |
+| `transition <key> [<name>] [--field <id>=<value>]...` | moves the issue by a transition or status name; with no name, lists its transitions |
+| `assign <key> <user>` | a username, or an account id on Jira Cloud; `none` unassigns |
+| `link <key> <type> <other key>` | `link PROJ-1 Blocks PROJ-2` makes PROJ-1 block PROJ-2 |
+| `attachment download <key> [<id or file name>...] [--to <folder>]` | all attachments, or the ones named, into the current folder; an existing file is never replaced |
+| `attachment upload <key> <file>...` | adds files to the issue |
+| `api <method> <path> [--data <json>]` | any other Jira call, such as `api GET /rest/api/2/myself`; prints Jira's answer as it is |
+
+- A `--description`, a comment's text or `--data` given as `-` is read from standard input. Put
+  `--` before a text or file name that starts with `-`. The value of `--field` is JSON,
+  such as `5`, `"text"` or `["a","b"]`; a value that is not JSON is taken as text.
+- Output is plain text, or JSON with `--json`. The JSON has the same fields for both kinds of
+  Jira; `view --json` adds every other field Jira sent, when it is not null, under `fields`.
+- Issues are read and written through Jira's API version 2, which takes descriptions and comments
+  as plain text (Jira's wiki markup).
+- **Self-hosted Jira** logs in with a session, from the entry's username and password. The session
+  stays in the service, and foblet logs in again when Jira ends it. A program's own login or logout
+  at `/rest/auth/1/session` (or `latest` in place of `1`) is refused, so it can't end the session or count as a failed login. A
+  host behind a front login gets that login too.
+- **Jira Cloud** (`*.atlassian.net`) logs in with the entry's username as the account's email and
+  its secret as an API token.
+- A redirect is followed only for a `GET` with no body, at most 10 times, and never from `https` to `http`. A
+  redirect to another host, such as Jira Cloud's attachment downloads, goes there directly, with no
+  login.
 
 ### `foblet list`
 
@@ -328,6 +371,8 @@ So in Passbolt:
 - **A login** is an item whose URI is the service's address, with its username and password.
 - **A front login** is an item whose URI is the address in the module file's `login`, with the
   username and password that the sign-in takes.
+- **Jira Cloud** is an item whose URI is the site's address, such as `https://example.atlassian.net`,
+  with the account's email as the username and an API token as the password.
 - **The SSH key** is an item named `ssh-key` (or whatever name is in `[ssh] keys`). Its password
   field holds the key's passphrase, and may be empty. Its description holds the whole private key
   file, from `-----BEGIN` to `-----END`.
@@ -350,10 +395,11 @@ account was deleted, foblet drops what it fetched.
   to sign through foblet.
 - **git over HTTPS:** nothing to do. Repos keep their remote URLs. Remove the old token from
   `~/.git-credentials`.
+- **Jira:** `foblet jira`, above.
 - **A service through the service socket:** a module sends plain HTTP over
   `/run/foblet/api.sock`, with the service's host in the `Host` header. foblet sends it on over
-  HTTPS. Two headers name the service login: `Foblet-Login` (`basic` or `bearer`, or a login that a
-  module adds) and `Foblet-Address`, the address of the entry. The login goes only to paths under
+  HTTPS. Two headers name the service login: `Foblet-Login` (`basic`, `bearer`, or `jira`, the login of
+  the jira module) and `Foblet-Address`, the address of the entry. The login goes only to paths under
   that address. A host behind a front login gets the front login too, and a request with neither
   login is refused. foblet drops any login header, cookie and `Foblet-` header the caller sends,
   never passes the service's `Set-Cookie`, trailers or 1xx answers back, does not forward `TRACE`, `CONNECT`, a protocol upgrade
