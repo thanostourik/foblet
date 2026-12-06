@@ -126,7 +126,8 @@ git = true
   - `login`: how the login is added.
     - `basic`: the entry's username and secret, as an HTTP Basic login.
     - `bearer`: the entry's secret, as a Bearer token.
-  - `git`: optional. `true` makes git send every request for `upstream` to the local address.
+  - `git`: must be `true`: local addresses are only for git. It makes git send every request for
+    `upstream` to the local address. Other programs reach a service through the service socket.
 
 **Which entry an address uses.** The one whose address is `upstream`: in the example above,
 `https://gitlab.example.com`.
@@ -488,7 +489,7 @@ push to `main`; `sudo foblet update` uses the key built into the installed foble
   sends their requests for a `git = true` host to the local address, which refuses them. With
   `sign_commits = true` their commits fail, because git tries to sign with a key they cannot use.
   A user's own git config wins over both. On a machine that other people use git on, leave
-  `sign_commits` and `git` off, or have them set their own. The `ssh` setting is for the configured
+  `sign_commits` off and add no local address, or have them set their own. The `ssh` setting is for the configured
   user only.
 - **Users from a directory service** (LDAP and the like) are found with `id -u`, which must work
   when the service starts.

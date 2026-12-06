@@ -88,6 +88,9 @@ func (c *Config) validate() error {
 		if address.Login != "basic" && address.Login != "bearer" {
 			return fmt.Errorf(`%s: "login" must be "basic" or "bearer", got %q`, where, address.Login)
 		}
+		if !address.Git {
+			return fmt.Errorf(`%s: local addresses are only for git: add git = true`, where)
+		}
 	}
 	return nil
 }
