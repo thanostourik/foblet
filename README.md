@@ -389,46 +389,36 @@ publishes all four files as the GitHub release of that tag.
 
 ### Make the release key (once)
 
-The release key is an Ed25519 key pair. Its private half signs releases and is only in GitHub and in
-Passbolt. Its public half is `internal/cli/release-key.pem`, built into every foblet. Make it on
-your own computer, not on a machine where agents work:
+The release key is an Ed25519 key pair. Its private half signs releases and exists only as the
+secret `RELEASE_SIGNING_KEY` of the GitHub environment `release`, which GitHub never shows again.
+Its public half is `internal/cli/release-key.pem`, built into every foblet. No other copy is kept:
+if the secret is ever lost, replace the key as below and run the first install steps once more on
+each machine.
 
-1. Make the pair in an empty folder:
+1. Make the `release` environment, which only `v*` tags can use and which waits for your approval
+   (replace the owner and the user id with yours, from `gh api user --jq .id`):
 
    ```sh
-   mkdir ~/foblet-key && cd ~/foblet-key
-   umask 077
-   openssl genpkey -algorithm ed25519 -out foblet-release-signing-key.pem
-   openssl pkey -in foblet-release-signing-key.pem -pubout -out release-key.pem
-   cat foblet-release-signing-key.pem
+   gh api -X PUT repos/thanostourik/foblet/environments/release --input - <<'JSON'
+   {"reviewers":[{"type":"User","id":8533815}],"prevent_self_review":false,
+    "deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}
+   JSON
+   gh api -X POST repos/thanostourik/foblet/environments/release/deployment-branch-policies -f name='v*' -f type=tag
    ```
 
-   The last command shows the private key: three lines, from `-----BEGIN PRIVATE KEY-----` to
-   `-----END PRIVATE KEY-----`. You copy it twice below.
-2. Back it up in Passbolt, signed in to a Passbolt account that no foblet connects to, such as
-   the admin account: foblet fetches every item its account can see, so an item there would sit
-   in the memory of `foblet.service` on every machine connected to that account, where root can
-   read it (on the desktop, the `docker` group too). Do not share the item with the account foblet
-   uses. **Create**, **New password**. Name: `foblet release signing key`. Leave URI, username and
-   password empty. Paste the three lines into the description (the encrypted one, called note in
-   newer Passbolt). Save.
-3. Make the `release` environment on GitHub: open
-   `https://github.com/thanostourik/foblet/settings/environments`, click **New environment**, name
-   it `release`, click **Configure environment**. On that page:
-   - **Required reviewers:** tick it, type `thanostourik`, pick it, leave **Prevent self-review**
-     unticked, click **Save protection rules**. Every release then waits for an approval from your
-     account. An agent that uses your GitHub login could approve too, but no workflow can get the
-     key without that approval.
-   - **Deployment branches and tags:** pick **Selected branches and tags**, click **Add deployment
-     branch or tag rule**, pick **Ref type: Tag**, type `v*`, click **Add rule**. Only a version
-     tag can use the key.
-   - **Environment secrets:** click **Add environment secret**. Name: `RELEASE_SIGNING_KEY`. Value:
-     paste the three lines. Click **Add secret**.
-4. Put the public half into foblet: copy `release-key.pem` over `internal/cli/release-key.pem` in a
-   branch, commit, open a pull request and merge it. An agent may do this step for you: the public
-   half is not a secret. Give it the content of `release-key.pem`, never the other file.
-5. Delete the private key from your computer once Passbolt and GitHub have it:
-   `shred -u ~/foblet-key/foblet-release-signing-key.pem`.
+   An agent that uses your GitHub login could approve a release too, but no workflow can get the
+   key without that approval.
+2. Make the pair in the repo and send the private half straight to GitHub, so it is never written
+   to a file or shown:
+
+   ```sh
+   key=$(openssl genpkey -algorithm ed25519)
+   printf '%s\n' "$key" | openssl pkey -pubout > internal/cli/release-key.pem
+   printf '%s\n' "$key" | gh secret set RELEASE_SIGNING_KEY --env release
+   unset key
+   ```
+
+3. Commit `internal/cli/release-key.pem` through a pull request and merge it.
 
 ### Make a release
 
@@ -449,11 +439,12 @@ is the latest.
 
 ### Replace the key
 
-1. Make a new pair as above, and put its public half into `internal/cli/release-key.pem` through a
-   pull request.
+1. Make a new pair with `key=$(openssl genpkey -algorithm ed25519)` and write its public half into
+   `internal/cli/release-key.pem` as above, but keep `$key` in that shell and don't send it yet.
+   Put the public half in through a pull request.
 2. Tag a release while `RELEASE_SIGNING_KEY` still holds the old key. Machines check it with the
    key they have and install it, and from then on they check with the new one.
-3. Put the new private key into `RELEASE_SIGNING_KEY` and Passbolt, and tag the next release soon:
+3. Send `$key` into `RELEASE_SIGNING_KEY` as above, `unset key`, and tag the next release soon:
    until then, a first install fails its check, because the README takes the new public key from
    `main`. A machine that was not updated while step 2's release was the latest refuses the later
    ones: run the first install steps above on it once more.
