@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -64,8 +65,7 @@ func Parse(name string, data []byte) (Module, error) {
 		return module, fmt.Errorf(`module %q: [front] "hosts" needs at least one host name`, name)
 	}
 	for i, host := range front.Hosts {
-		parsed, err := url.Parse("https://" + host)
-		if err != nil || host == "" || parsed.Host != host || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		if !ValidHost(host) {
 			return module, fmt.Errorf(`module %q: [front] "hosts" takes host names such as "jira.example.com", got %q`, name, host)
 		}
 		front.Hosts[i] = HostKey(host)
@@ -77,6 +77,18 @@ func Parse(name string, data []byte) (Module, error) {
 		return module, fmt.Errorf(`module %q: [front] "type" can only be "basic", got %q`, name, front.Type)
 	}
 	return module, nil
+}
+
+func ValidHost(host string) bool {
+	parsed, err := url.Parse("https://" + host)
+	if err != nil || parsed.Host != host || parsed.Hostname() == "" || strings.HasSuffix(host, ":") {
+		return false
+	}
+	if port := parsed.Port(); port != "" {
+		number, err := strconv.Atoi(port)
+		return err == nil && number >= 1 && number <= 65535
+	}
+	return true
 }
 
 // HostKey writes a host the way module files and requests are compared: lower case, without the

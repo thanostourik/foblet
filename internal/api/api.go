@@ -94,6 +94,7 @@ func (s *Server) HTTPServer() *http.Server {
 		ModifyResponse: func(response *http.Response) error {
 			// a session cookie can stand in for the login, so the caller does not get one
 			response.Header.Del("Set-Cookie")
+			response.Trailer = nil
 			response.Body = withoutTrailers{response.Body, response}
 			return nil
 		},
@@ -144,7 +145,7 @@ func (s *Server) route(r *http.Request) (forward, int, error) {
 		return forward{}, http.StatusBadRequest, errors.New("send the path in the request line and the service's host in the Host header")
 	}
 	target := &url.URL{Scheme: "https", Host: r.Host, Path: r.URL.Path, RawPath: r.URL.RawPath, RawQuery: r.URL.RawQuery}
-	if parsed, err := url.Parse(target.String()); err != nil || r.Host == "" || parsed.Host != r.Host || parsed.User != nil {
+	if parsed, err := url.Parse(target.String()); err != nil || !module.ValidHost(r.Host) || parsed.Host != r.Host {
 		return forward{}, http.StatusBadRequest, fmt.Errorf("the Host header must name the service, such as jira.example.com, got %q", r.Host)
 	}
 	// for an address under a path, ".." would lead out of it, to another service on that host
@@ -171,7 +172,7 @@ func (s *Server) route(r *http.Request) (forward, int, error) {
 		return forward{}, http.StatusBadRequest, fmt.Errorf("there is no login %q, only %s", name, strings.Join(s.loginNames(), ", "))
 	}
 	base, err := url.Parse(address)
-	if err != nil || base.Scheme != "https" || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+	if err != nil || base.Scheme != "https" || !module.ValidHost(base.Host) || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
 		return forward{}, http.StatusBadRequest, fmt.Errorf("%s must look like https://host or https://host/path, got %q", AddressHeader, address)
 	}
 	// a login goes only to the address of its own entry
@@ -218,8 +219,9 @@ func (s *Server) addLogins(r *http.Request) (*http.Response, error) {
 				return nil, fmt.Errorf("%w of %s, set by the module %q, so the login %q cannot be used there",
 					errFrontConflict, out.URL.Host, to.front.Name, to.loginName)
 			}
-			out.SetBasicAuth(front.Username, front.Secret)
-			return s.send(out)
+			withFront := out.Clone(out.Context())
+			withFront.SetBasicAuth(front.Username, front.Secret)
+			return s.send(withFront)
 		}
 	}
 	var response *http.Response

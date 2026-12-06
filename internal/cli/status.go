@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thanostourik/foblet/internal/config"
+	"github.com/thanostourik/foblet/internal/module"
 	"github.com/thanostourik/foblet/internal/service"
 )
 
@@ -17,6 +18,9 @@ func status(args []string) error {
 	if errors.Is(err, errNotRunning) {
 		if _, configErr := config.Load(); configErr != nil {
 			return fmt.Errorf("%w\n        and the config file has an error: %v", err, configErr)
+		}
+		if _, moduleErr := module.Load(config.ModulesDir); moduleErr != nil {
+			return fmt.Errorf("%w\n        and a module file has an error: %v", err, moduleErr)
 		}
 	}
 	if err != nil {
