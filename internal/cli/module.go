@@ -68,7 +68,7 @@ func removeModule(name string) error {
 	if err := needRoot("module rm"); err != nil {
 		return err
 	}
-	if _, err := module.NameOf(name + ".toml"); err != nil {
+	if !module.ValidName(name) {
 		return fmt.Errorf("no custom module %q", name)
 	}
 	removed, err := removeFile(module.Path(config.ModulesDir, name))

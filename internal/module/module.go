@@ -33,10 +33,14 @@ var validName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 func NameOf(path string) (string, error) {
 	base := filepath.Base(path)
 	name, isTOML := strings.CutSuffix(base, extension)
-	if !isTOML || !validName.MatchString(name) {
+	if !isTOML || !ValidName(name) {
 		return "", fmt.Errorf("a module file is named <name>.toml, with lower case letters, digits, - and _ in the name, got %q", base)
 	}
 	return name, nil
+}
+
+func ValidName(name string) bool {
+	return validName.MatchString(name)
 }
 
 func Path(dir, name string) string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -93,6 +94,7 @@ func (s *Server) HTTPServer() *http.Server {
 		ModifyResponse: func(response *http.Response) error {
 			// a session cookie can stand in for the login, so the caller does not get one
 			response.Header.Del("Set-Cookie")
+			response.Body = withoutTrailers{response.Body, response}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -105,6 +107,7 @@ func (s *Server) HTTPServer() *http.Server {
 	}
 	return &http.Server{
 		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       30 * time.Second,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			uid, err := peer.UnixUID(conn)
 			if err != nil {
@@ -115,6 +118,7 @@ func (s *Server) HTTPServer() *http.Server {
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			to, status, err := s.route(r)
 			if err != nil {
+				w.Header().Set("Connection", "close")
 				http.Error(w, "foblet: "+err.Error(), status)
 				return
 			}
@@ -131,6 +135,10 @@ func (s *Server) route(r *http.Request) (forward, int, error) {
 	// a service that answers TRACE sends the request back, with the login foblet added
 	if r.Method == http.MethodTrace || r.Method == http.MethodConnect {
 		return forward{}, http.StatusMethodNotAllowed, fmt.Errorf("%s is not forwarded", r.Method)
+	}
+	// an upgraded connection is passed on as it is, and the login would no longer be blanked out of it
+	if r.Header.Get("Upgrade") != "" {
+		return forward{}, http.StatusBadRequest, errors.New("a protocol upgrade is not forwarded")
 	}
 	if r.URL.Host != "" || r.URL.Opaque != "" {
 		return forward{}, http.StatusBadRequest, errors.New("send the path in the request line and the service's host in the Host header")
@@ -236,6 +244,19 @@ func (s *Server) send(r *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("could not reach %s: %w", r.URL.Host, err)
 	}
 	return response, nil
+}
+
+// Trailers arrive after the body, where nothing blanks the login out of them. The transport
+// fills them in while the body is read, so they are dropped when it is closed.
+type withoutTrailers struct {
+	io.ReadCloser
+	response *http.Response
+}
+
+func (w withoutTrailers) Close() error {
+	err := w.ReadCloser.Close()
+	w.response.Trailer = nil
+	return err
 }
 
 type roundTripper func(*http.Request) (*http.Response, error)
