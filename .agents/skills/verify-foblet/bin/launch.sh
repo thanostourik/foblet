@@ -19,6 +19,9 @@ hash_of() { (cd "$root" && git ls-files -co --exclude-standard -- "$@" | sort | 
 
 image=$("$VERIFY_SKILL/bin/image")
 
+mkdir -p "$cache/build"
+exec 8> "$cache/build/.lock"
+flock 8
 foblet_hash=$(hash_of go.mod go.sum main.go internal ".agents/skills/verify-foblet/bin/test-build.sh")
 build=$cache/build/foblet-$foblet_hash
 if [[ ! -x "$build/foblet" ]]; then
@@ -38,6 +41,8 @@ if [[ ! -x "$tools/pbadmin" ]]; then
   mv "$tools/upstream.tmp" "$tools/upstream"
   mv "$tools/pbadmin.tmp" "$tools/pbadmin"
 fi
+
+flock -u 8
 
 if [[ ! -s "$run/certs/server.crt" ]]; then
   certs=$run/certs
