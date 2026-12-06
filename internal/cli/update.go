@@ -193,7 +193,11 @@ func installProgram(tag string, program []byte) error {
 	}
 	defer os.RemoveAll(folder)
 	staged := filepath.Join(folder, "foblet")
-	if err := os.WriteFile(staged, program, 0o755); err != nil {
+	if err := os.WriteFile(staged, program, 0o700); err != nil {
+		return err
+	}
+	// a umask such as 0177 drops the execute bit from the mode WriteFile asks for
+	if err := os.Chmod(staged, 0o700); err != nil {
 		return err
 	}
 	said, err := exec.Command(staged, "version").Output()

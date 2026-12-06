@@ -59,8 +59,9 @@ openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sig
 prints `Signature Verified Successfully`, `sha256sum` prints `foblet-linux-amd64: OK` (or `arm64`),
 and the program says it is the version of the release (that check prints nothing of its own). When
 a check fails, the block ends with `foblet was not installed`: delete the folder and do not run the
-file. When `install` itself fails, it prints its error first: fix that and run the last line
-again. `release-key.pem` is the public key that every release is signed with.
+file. When every check passed but `install` itself failed, it prints its error first: fix that
+and run `sudo ./foblet-linux-$arch install --user thanos` again in the same folder.
+`release-key.pem` is the public key that every release is signed with.
 
 This copies the program to `/usr/local/bin/foblet`, creates the `foblet` user, the store and
 `/etc/foblet/foblet.toml`, and starts `foblet.service`, which also starts at every boot. Without
