@@ -27,6 +27,9 @@ const usage = `foblet lets programs use credentials without being able to read t
   sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]
                                         fetch entries from a Passbolt account
   sudo foblet apply                     read /etc/foblet/foblet.toml and wire ssh, git and the service
+  sudo foblet module add <file>         install a custom module file, such as a front login
+  sudo foblet module rm <name>          remove a custom module
+  foblet module list                    the custom modules
   foblet list                           addresses and names of all entries, never a secret
   foblet status                         what is loaded, what is missing, and why
   sudo foblet update                    install the latest release if it is newer, after checking
@@ -49,6 +52,7 @@ func Main(args []string) int {
 		"rm":      remove,
 		"connect": connect,
 		"apply":   apply,
+		"module":  modules,
 		"list":    list,
 		"status":  status,
 		"update":  update,

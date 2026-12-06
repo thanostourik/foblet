@@ -1,4 +1,4 @@
-package address
+package api
 
 import (
 	"bytes"
@@ -10,7 +10,7 @@ import (
 // a shorter secret could also be ordinary data, such as a few bytes of a git pack
 const shortestHidden = 8
 
-func hideSecrets(response *http.Response, secrets ...string) {
+func HideSecrets(response *http.Response, secrets ...string) {
 	var hidden [][]byte
 	for _, secret := range secrets {
 		if len(secret) >= shortestHidden {
@@ -29,7 +29,7 @@ func hideSecrets(response *http.Response, secrets ...string) {
 	response.Body = &hidingBody{source: response.Body, secrets: hidden}
 }
 
-func basicValue(username, secret string) string {
+func BasicValue(username, secret string) string {
 	return base64.StdEncoding.EncodeToString([]byte(username + ":" + secret))
 }
 
