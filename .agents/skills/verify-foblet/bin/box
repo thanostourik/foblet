@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# box: the feature's own machine, a systemd container on the run's network where foblet is installed for real.
+#   box up [--bare]                     start the feature's box (fresh: an earlier one of the feature is removed), trust the
+#                                       run's CA, and run "foblet install --user dev"; --bare skips the install. Every
+#                                       *.example.com, *.atlassian.net and *.github.com name resolves to the stub, and
+#                                       passbolt.example.com to the run's Passbolt; nothing outside the run's network is
+#                                       reachable. Users: root, dev (uid 1000, the configured user) and other (uid 1001).
+#   box root <command...>               run as root in the box (stdin passes through)
+#   box dev <command...>                run as dev, in /home/dev
+#   box other <command...>              run as other, in /home/other
+#   box put <host file> <box path>      copy a file in, owned by root, mode 600
+#   box get <box path> <host file>      copy a file out
+#   box rm                              remove the box
+#   box name                            the container's name
+# The box is named after $VERIFY_SESSION (the feature). BOX=<suffix> picks a second box of the feature.
+# The foblet the box installs is the run's test build, at /opt/foblet/foblet.
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+source "$VERIFY_SKILL/bin/env.sh"
+[[ -n "${VERIFY_PREFIX:-}" ]] || { echo "box: no run environment; run bin/verify up" >&2; exit 2; }
+feature=${VERIFY_SESSION:-${VERIFY_FEATURE:-manual}}
+name=$VERIFY_PREFIX-box-$feature${BOX:+-$BOX}
+command=${1:?usage: see the header of bin/box}
+shift
+
+as() {
+  local user=$1
+  shift
+  local flags=(-i)
+  [[ "$user" == root ]] || flags+=(-u "$user" -w "/home/$user" -e "HOME=/home/$user" -e "USER=$user")
+  docker exec "${flags[@]}" "$name" "$@"
+}
+
+case $command in
+  up)
+    bare=""
+    case ${1:-} in
+      --bare) bare=1 ;;
+      "") ;;
+      *) echo "box up: unknown option $1" >&2; exit 2 ;;
+    esac
+    docker rm -f "$name" > /dev/null 2>&1 || true
+    docker run -d --name "$name" --label "verify-foblet.run=$VERIFY_RUN_ID" --label "verify-foblet.feature=$feature" \
+      --network "$VERIFY_NETWORK" --dns "$VERIFY_STUB_IP" --hostname "box-$feature" --privileged --cgroupns=private --memory 128m \
+      --tmpfs /run --tmpfs /run/lock -v "$VERIFY_RUN_DIR/foblet:/opt/foblet/foblet:ro" \
+      -v "$VERIFY_RUN_DIR/certs/ca.crt:/usr/local/share/ca-certificates/verify-foblet.crt:ro" "$VERIFY_IMAGE" > /dev/null
+    deadline=$((SECONDS + 30))
+    while :; do
+      state=$(docker exec "$name" systemctl is-system-running 2> /dev/null) || true
+      [[ "$state" == running || "$state" == degraded ]] && break
+      ((SECONDS < deadline)) || { echo "box up: systemd in $name did not finish booting within 30 s (state: ${state:-none})" >&2; exit 1; }
+      sleep 0.2
+    done
+    docker exec "$name" update-ca-certificates > /dev/null 2>&1
+    [[ -n "$bare" ]] || docker exec "$name" /opt/foblet/foblet install --user dev ;;
+  root) as root "$@" ;;
+  dev) as dev "$@" ;;
+  other) as other "$@" ;;
+  put)
+    from=${1:?usage: box put <host file> <box path>} to=${2:?usage: box put <host file> <box path>}
+    docker exec -i "$name" sh -c "umask 077 && cat > '$to'" < "$from" ;;
+  get) docker exec "$name" cat "${1:?usage: box get <box path> <host file>}" > "${2:?usage: box get <box path> <host file>}" ;;
+  rm) docker rm -f "$name" > /dev/null 2>&1 || true ;;
+  name) echo "$name" ;;
+  *) echo "box: unknown command $command; see the header of bin/box" >&2; exit 2 ;;
+esac

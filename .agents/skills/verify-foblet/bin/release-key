@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# release-key: print the folder of the run's own Ed25519 release key (private.pem, public.pem), made once under .cache/.
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+dir=$VERIFY_SKILL/.cache/release-key
+mkdir -p "$dir"
+exec 9> "$dir/.lock"
+flock 9
+if [[ ! -s "$dir/public.pem" ]]; then
+  openssl genpkey -algorithm ed25519 -out "$dir/private.pem.tmp"
+  openssl pkey -in "$dir/private.pem.tmp" -pubout -out "$dir/public.pem.tmp"
+  mv "$dir/private.pem.tmp" "$dir/private.pem"
+  mv "$dir/public.pem.tmp" "$dir/public.pem"
+fi
+echo "$dir"

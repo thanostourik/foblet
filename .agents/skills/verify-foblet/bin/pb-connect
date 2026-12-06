@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# pb-connect <email>: give the feature's box (BOX picks another) a Passbolt account of its own and connect its foblet to
+# it with "foblet connect passbolt --url https://passbolt.example.com --key-file ... --passphrase-file ...". It creates
+# the account when it does not exist yet. Prints foblet's "Connected to Passbolt ..." line.
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+source "$VERIFY_SKILL/bin/env.sh"
+email=${1:?usage: pb-connect <email>}
+accounts=$VERIFY_RUN_DIR/data/passbolt
+[[ -s "$accounts/$email.key" ]] || "$VERIFY_SKILL/bin/passbolt" user "$email" > /dev/null
+"$VERIFY_SKILL/bin/box" put "$accounts/$email.key" /root/passbolt-key.asc
+"$VERIFY_SKILL/bin/box" put "$accounts/$email.pass" /root/passbolt-pass.txt
+"$VERIFY_SKILL/bin/box" root foblet connect passbolt --url https://passbolt.example.com --key-file /root/passbolt-key.asc --passphrase-file /root/passbolt-pass.txt

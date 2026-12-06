@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# stub: set up and read the run's HTTPS stub (tools/upstream/main.go; PROJECT.md, Stubs). Use host names of your own,
+# such as jira-<feature>.example.com: every *.example.com and *.atlassian.net name resolves to the stub in a box.
+#   stub jira <host> '<json>'          set up a Jira: {"users":{"<name>":"<password>"},"assignable":["<name>"],"front":"<user>:<pass>"}
+#                                      jira*.example.com is self-hosted (session login), <x>.atlassian.net is Cloud
+#                                      (users are email -> API token); setting it again ends every session
+#   stub jira-state <host>             logins, failed logins, sessions and issues, as JSON
+#   stub end-sessions <host>           the Jira forgets every session, as when it ends one
+#   stub requests <host>               every request the host received (time, from, method, path, headers, body), as JSON
+#   stub forget <host>                 drop the host's Jira and its requests
+#   stub git-host <host> basic <user>:<password> | bearer <token>    git over HTTPS on <host> takes this login
+#   stub git-repo <host> <repo>        a bare repo <repo>.git on <host>, with one commit on main holding README.md
+#   stub ssh-key <public key line>     let that key log in as git@<stub> over SSH (git-shell)
+#   stub ssh-repo <repo>               a bare repo /home/git/<repo>.git, with one commit on main
+#   stub sh <command>                  run a shell command in the stub container
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+source "$VERIFY_SKILL/bin/env.sh"
+[[ -n "${VERIFY_STUB:-}" ]] || { echo "stub: no run environment; run bin/verify up" >&2; exit 2; }
+command=${1:?usage: see the header of bin/stub}
+shift
+admin() {
+  local method=$1 path=$2 out
+  shift 2
+  out=$(docker exec -i "$VERIFY_STUB" curl -sS --max-time 10 -w '\n%{http_code}' -X "$method" "http://127.0.0.1:8080$path" "$@") ||
+    { echo "stub: $method $path failed: $out" >&2; return 1; }
+  local code=${out##*$'\n'}
+  [[ "$code" == 2* ]] || { echo "stub: $method $path answered $code: ${out%$'\n'*}" >&2; return 1; }
+  printf '%s' "${out%$'\n'*}"
+}
+seed() {
+  docker exec -i "$VERIFY_STUB" sh -c "set -e; git init -q --bare -b main '$1'; t=\$(mktemp -d); git clone -q '$1' \$t 2> /dev/null;
+    cd \$t; echo '# $2' > README.md; git add README.md; git -c user.name=verify -c user.email=verify@example.com commit -q -m 'first commit';
+    git push -q origin HEAD:main; rm -rf \$t; chown -R ${3:-root} '$1'"
+}
+case $command in
+  jira) admin PUT "/jira/${1:?usage: stub jira <host> <json>}" -H 'Content-Type: application/json' --data-binary "${2:?usage: stub jira <host> <json>}" ;;
+  jira-state) admin GET "/jira/${1:?usage: stub jira-state <host>}" ;;
+  end-sessions) admin POST "/jira/${1:?usage: stub end-sessions <host>}/end-sessions" ;;
+  requests) admin GET "/requests/${1:?usage: stub requests <host>}" ;;
+  forget)
+    admin DELETE "/jira/${1:?usage: stub forget <host>}" > /dev/null
+    admin DELETE "/requests/$1" > /dev/null ;;
+  git-host)
+    host=${1:?usage: stub git-host <host> basic|bearer <value>} kind=${2:?} value=${3:?}
+    docker exec "$VERIFY_STUB" sh -c "mkdir -p '/data/git/$host' && printf '%s %s\n' '$kind' '$value' > '/data/git/$host/auth'" ;;
+  git-repo) seed "/data/git/${1:?usage: stub git-repo <host> <repo>}/${2:?usage: stub git-repo <host> <repo>}.git" "$2" ;;
+  ssh-key)
+    docker exec -i "$VERIFY_STUB" sh -c 'cat >> /home/git/.ssh/authorized_keys && chown -R git:git /home/git/.ssh && chmod 600 /home/git/.ssh/authorized_keys' <<< "${1:?usage: stub ssh-key <public key line>}" ;;
+  ssh-repo) seed "/home/git/${1:?usage: stub ssh-repo <repo>}.git" "$1" git:git ;;
+  sh) docker exec -i "$VERIFY_STUB" sh -c "${1:?usage: stub sh <command>}" ;;
+  *) echo "stub: unknown command $command; see the header of bin/stub" >&2; exit 2 ;;
+esac

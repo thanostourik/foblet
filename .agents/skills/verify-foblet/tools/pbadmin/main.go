@@ -1,0 +1,262 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/ProtonMail/gopenpgp/v3/crypto"
+	"github.com/ProtonMail/gopenpgp/v3/profile"
+	"github.com/passbolt/go-passbolt/api"
+	"github.com/passbolt/go-passbolt/helper"
+)
+
+const (
+	serverURL = "https://passbolt.example.com"
+	accounts  = "/data/passbolt"
+	usage     = `usage:
+  pbadmin setup <email> <invite url>       finish the account's setup; saves its key and passphrase
+  pbadmin create <email> <item json>       {"type":"v4|v5|auto","name","username","uri","password","description"}; prints the id
+  pbadmin update <email> <id> <item json>  the same fields
+  pbadmin delete <email> <id>
+  pbadmin list <email>                     every item the account can read, as JSON
+  pbadmin delete-user <email>              as the admin account
+  pbadmin enable-v5                        as the admin account: allow v5 items, encrypted with personal keys`
+)
+
+type item struct {
+	Type        string `json:"type"`
+	Name        string `json:"name"`
+	Username    string `json:"username"`
+	URI         string `json:"uri"`
+	Password    string `json:"password"`
+	Description string `json:"description"`
+}
+
+func main() {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := run(ctx, os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "pbadmin:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string) error {
+	if len(args) == 1 && args[0] == "enable-v5" {
+		return enableV5(ctx)
+	}
+	if len(args) < 2 {
+		return errors.New(usage)
+	}
+	command, email := args[0], args[1]
+	switch {
+	case command == "setup" && len(args) == 3:
+		return setup(ctx, email, args[2])
+	case command == "create" && len(args) == 3:
+		var it item
+		if err := json.Unmarshal([]byte(args[2]), &it); err != nil {
+			return err
+		}
+		client, err := login(ctx, email)
+		if err != nil {
+			return err
+		}
+		id, err := create(ctx, client, it)
+		if err != nil {
+			return err
+		}
+		fmt.Println(id)
+		return nil
+	case command == "update" && len(args) == 4:
+		var it item
+		if err := json.Unmarshal([]byte(args[3]), &it); err != nil {
+			return err
+		}
+		client, err := login(ctx, email)
+		if err != nil {
+			return err
+		}
+		return helper.UpdateResource(ctx, client, args[2], it.Name, it.Username, it.URI, it.Password, it.Description)
+	case command == "delete" && len(args) == 3:
+		client, err := login(ctx, email)
+		if err != nil {
+			return err
+		}
+		return helper.DeleteResource(ctx, client, args[2])
+	case command == "list" && len(args) == 2:
+		client, err := login(ctx, email)
+		if err != nil {
+			return err
+		}
+		resources, err := client.GetResources(ctx, &api.GetResourcesOptions{})
+		if err != nil {
+			return err
+		}
+		var listed []map[string]string
+		for _, r := range resources {
+			listed = append(listed, map[string]string{"id": r.ID, "name": r.Name, "uri": r.URI, "type": r.ResourceTypeID})
+		}
+		return json.NewEncoder(os.Stdout).Encode(listed)
+	case command == "delete-user" && len(args) == 2:
+		client, err := loginAdmin(ctx)
+		if err != nil {
+			return err
+		}
+		id, err := os.ReadFile(filepath.Join(accounts, email+".id"))
+		if err != nil {
+			return fmt.Errorf("no account %s", email)
+		}
+		return helper.DeleteUser(ctx, client, strings.TrimSpace(string(id)))
+	}
+	return errors.New(usage)
+}
+
+func newClient(key, passphrase string) (*api.Client, error) {
+	return api.NewClient(&http.Client{Timeout: 30 * time.Second}, "verify-foblet", serverURL, key, passphrase)
+}
+
+func setup(ctx context.Context, email, invite string) error {
+	userID, token, err := helper.ParseInviteURL(invite)
+	if err != nil {
+		return err
+	}
+	client, err := newClient("", "")
+	if err != nil {
+		return err
+	}
+	secret := make([]byte, 12)
+	rand.Read(secret)
+	passphrase := "verify-" + hex.EncodeToString(secret)
+	key, err := helper.SetupAccount(ctx, client, userID, token, passphrase)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(accounts, 0o755); err != nil {
+		return err
+	}
+	for suffix, text := range map[string]string{".key": key, ".pass": passphrase, ".id": userID} {
+		if err := os.WriteFile(filepath.Join(accounts, email+suffix), []byte(text), 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func login(ctx context.Context, email string) (*api.Client, error) {
+	key, err := os.ReadFile(filepath.Join(accounts, email+".key"))
+	if err != nil {
+		return nil, fmt.Errorf("no account %s: create it with bin/passbolt user", email)
+	}
+	passphrase, err := os.ReadFile(filepath.Join(accounts, email+".pass"))
+	if err != nil {
+		return nil, err
+	}
+	client, err := newClient(string(key), string(passphrase))
+	if err != nil {
+		return nil, err
+	}
+	return client, client.Login(ctx)
+}
+
+func create(ctx context.Context, client *api.Client, it item) (string, error) {
+	switch it.Type {
+	case "v4":
+		return helper.CreateResourceV4(ctx, client, "", it.Name, it.Username, it.URI, it.Password, it.Description)
+	case "v5":
+		return helper.CreateResourceV5(ctx, client, "", it.Name, it.Username, it.URI, it.Password, it.Description)
+	case "", "auto":
+		return helper.CreateResource(ctx, client, "", it.Name, it.Username, it.URI, it.Password, it.Description)
+	}
+	return "", fmt.Errorf("unknown item type %q: v4, v5 or auto", it.Type)
+}
+
+func loginAdmin(ctx context.Context) (*api.Client, error) {
+	admin, err := os.ReadFile(filepath.Join(accounts, "admin"))
+	if err != nil {
+		return nil, errors.New("no admin account: run bin/launch.sh")
+	}
+	return login(ctx, strings.TrimSpace(string(admin)))
+}
+
+func enableV5(ctx context.Context) error {
+	client, err := loginAdmin(ctx)
+	if err != nil {
+		return err
+	}
+	existing, err := client.GetMetadataKeys(ctx, &api.GetMetadataKeysOptions{})
+	if err != nil {
+		return fmt.Errorf("metadata keys: %w", err)
+	}
+	if len(existing) == 0 {
+		if err := createMetadataKey(ctx, client); err != nil {
+			return err
+		}
+	}
+	keys := api.MetadataKeySettings{AllowUsageOfPersonalKeys: true}
+	if _, err := client.DoCustomRequestV5(ctx, "POST", "/metadata/keys/settings.json", keys, nil); err != nil {
+		return fmt.Errorf("metadata key settings: %w", err)
+	}
+	types := api.MetadataTypeSettings{DefaultResourceType: api.PassboltAPIVersionTypeV4, DefaultFolderType: api.PassboltAPIVersionTypeV4,
+		DefaultTagType: api.PassboltAPIVersionTypeV4, DefaultCommentType: api.PassboltAPIVersionTypeV4,
+		AllowCreationOfV5Resources: true, AllowCreationOfV4Resources: true, AllowCreationOfV4Folders: true,
+		AllowCreationOfV4Tags: true, AllowCreationOfV4Comments: true}
+	if _, err := client.DoCustomRequestV5(ctx, "POST", "/metadata/types/settings.json", types, nil); err != nil {
+		return fmt.Errorf("metadata type settings: %w", err)
+	}
+	return nil
+}
+
+func createMetadataKey(ctx context.Context, client *api.Client) error {
+	key, err := crypto.PGPWithProfile(profile.RFC4880()).KeyGeneration().AddUserId("Passbolt Metadata Key", "no-reply@passbolt.example.com").New().GenerateKey()
+	if err != nil {
+		return err
+	}
+	public, err := key.GetArmoredPublicKey()
+	if err != nil {
+		return err
+	}
+	private, err := key.Armor()
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(map[string]string{"object_type": "PASSBOLT_METADATA_PRIVATE_KEY", "domain": serverURL,
+		"fingerprint": strings.ToUpper(key.GetFingerprint()), "armored_key": private, "passphrase": ""})
+	if err != nil {
+		return err
+	}
+	me, err := client.GetMe(ctx)
+	if err != nil {
+		return err
+	}
+	serverKey, _, err := client.GetPublicKey(ctx)
+	if err != nil {
+		return err
+	}
+	forAdmin, err := client.EncryptMessageWithPublicKey(me.GPGKey.ArmoredKey, string(data))
+	if err != nil {
+		return err
+	}
+	forServer, err := client.EncryptMessageWithPublicKey(serverKey, string(data))
+	if err != nil {
+		return err
+	}
+	body := map[string]any{"armored_key": public, "fingerprint": strings.ToUpper(key.GetFingerprint()), "metadata_private_keys": []map[string]any{
+		{"user_id": me.ID, "data": forAdmin}, {"user_id": nil, "data": forServer}}}
+	if _, answer, err := client.DoCustomRequestAndReturnRawResponseV5(ctx, "POST", "/metadata/keys.json", body, nil); err != nil {
+		detail := ""
+		if answer != nil {
+			detail = string(answer.Body)
+		}
+		return fmt.Errorf("create metadata key: %w: %s", err, detail)
+	}
+	return nil
+}
