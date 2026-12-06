@@ -224,7 +224,7 @@ func (j *jiraSession) login(ctx context.Context, using entry.Entry, send Send) (
 	}
 	defer response.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<16))
-	cookies := response.Cookies()
+	cookies := slices.DeleteFunc(response.Cookies(), func(cookie *http.Cookie) bool { return cookie.MaxAge < 0 || cookie.Value == "" })
 	var refused error
 	wrongLogin := false
 	switch {

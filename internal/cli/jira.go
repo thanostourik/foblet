@@ -298,7 +298,9 @@ func (j *jiraRun) search(args []string) error {
 			}
 			token = response.NextPageToken
 		}
-		found = found[:min(len(found), *most)]
+		if len(found) > *most {
+			found, more = found[:*most], true
+		}
 	} else {
 		for {
 			page, response, err := j.client.Issue.Search(jql, &jira.SearchOptions{StartAt: len(found),
