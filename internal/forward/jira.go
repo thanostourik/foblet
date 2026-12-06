@@ -41,7 +41,10 @@ func JiraCloud(address string) bool {
 	return err == nil && strings.HasSuffix(strings.ToLower(parsed.Hostname()), ".atlassian.net")
 }
 
-var errOwnLogin = errors.New("this login keeps its own Jira session, and does not forward a login or logout")
+var (
+	errOwnLogin  = errors.New("this login keeps its own Jira session, and does not forward a login or logout")
+	errAnonymous = errors.New("Jira answered as if nobody were logged in, just after foblet logged in: it did not take the session")
+)
 
 type jiraSession struct {
 	address string
@@ -108,6 +111,12 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 		if err != nil {
 			response.Body.Close()
 			return nil, secrets(), err
+		}
+		// a session too young to renew that Jira already answers as a visitor's would show the
+		// visitor's answer, such as no issues, as if it were the user's
+		if renewed == generation && response.StatusCode < 400 {
+			response.Body.Close()
+			return nil, secrets(), errAnonymous
 		}
 		// a write that Jira took without a session is done, and must not be done twice
 		refused := response.StatusCode >= 400 && response.StatusCode < 500
@@ -209,16 +218,20 @@ func (j *jiraSession) login(ctx context.Context, using entry.Entry, send Send) (
 	}
 	defer response.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<16))
-	if response.StatusCode < 200 || response.StatusCode > 299 {
-		err, wrongLogin := j.loginFailure(request.URL.Host, response.StatusCode)
-		j.mu.Lock()
-		j.rejected = rejection{with: using, at: time.Now(), err: err, wrongLogin: wrongLogin}
-		j.mu.Unlock()
-		return nil, err
-	}
 	cookies := response.Cookies()
-	if len(cookies) == 0 {
-		return nil, fmt.Errorf("the login at %s%s returned no cookie", request.URL.Host, request.URL.Path)
+	var refused error
+	wrongLogin := false
+	switch {
+	case response.StatusCode < 200 || response.StatusCode > 299:
+		refused, wrongLogin = j.loginFailure(request.URL.Host, response.StatusCode)
+	case len(cookies) == 0:
+		refused = fmt.Errorf("the login at %s%s returned no cookie", request.URL.Host, request.URL.Path)
+	}
+	if refused != nil {
+		j.mu.Lock()
+		j.rejected = rejection{with: using, at: time.Now(), err: refused, wrongLogin: wrongLogin}
+		j.mu.Unlock()
+		return nil, refused
 	}
 	j.mu.Lock()
 	j.rejected = rejection{}
@@ -227,10 +240,14 @@ func (j *jiraSession) login(ctx context.Context, using entry.Entry, send Send) (
 }
 
 func (j *jiraSession) loginFailure(host string, status int) (err error, wrongLogin bool) {
-	if status != http.StatusUnauthorized {
-		return fmt.Errorf("the login at %s failed (%d)", host, status), false
+	switch status {
+	case http.StatusUnauthorized:
+		return fmt.Errorf("%s rejected the login: check the entry for %s", host, j.address), true
+	case http.StatusForbidden:
+		return fmt.Errorf("%s refused the login (403), as Jira does once it asks for a CAPTCHA after failed logins: "+
+			"check the entry for %s, and sign in once in a browser", host, j.address), true
 	}
-	return fmt.Errorf("%s rejected the login: check the entry for %s", host, j.address), true
+	return fmt.Errorf("the login at %s failed (%d)", host, status), false
 }
 
 // Jira answers a request whose session has ended as it answers a visitor: with less data, and
