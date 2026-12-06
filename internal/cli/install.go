@@ -144,16 +144,16 @@ func writeFile(path, text string, mode fs.FileMode) (bool, error) {
 	}
 	defer os.Remove(temporary.Name())
 	_, err = temporary.WriteString(text)
+	if err == nil {
+		err = temporary.Chmod(mode)
+	}
 	if closeErr := temporary.Close(); err == nil {
 		err = closeErr
 	}
 	if err == nil {
-		err = os.Chmod(temporary.Name(), mode)
+		err = os.Rename(temporary.Name(), path)
 	}
-	if err != nil {
-		return false, err
-	}
-	return true, os.Rename(temporary.Name(), path)
+	return err == nil, err
 }
 
 func removeFile(path string) (bool, error) {
