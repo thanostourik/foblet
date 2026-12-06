@@ -230,7 +230,7 @@ func (j *jiraSession) login(ctx context.Context, using entry.Entry, send Send) (
 	}
 	defer response.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<16))
-	cookies := slices.DeleteFunc(response.Cookies(), func(cookie *http.Cookie) bool { return cookie.MaxAge < 0 || cookie.Value == "" })
+	cookies := slices.DeleteFunc(response.Cookies(), cleared)
 	var refused error
 	wrongLogin := false
 	switch {
@@ -317,13 +317,19 @@ func (j *jiraSession) keepCookies(response *http.Response, sentWith int) {
 		return
 	}
 	for _, cookie := range response.Cookies() {
-		if cookie.MaxAge >= 0 && cookie.Value != "" {
+		if cleared(cookie) {
+			delete(j.session.cookies, cookie.Name)
+		} else {
 			j.session.cookies[cookie.Name] = cookie.Value
 			if cookie.Name != jiraXSRFCookie && !slices.Contains(j.session.secretCookies, cookie.Name) {
 				j.session.secretCookies = append(j.session.secretCookies, cookie.Name)
 			}
 		}
 	}
+}
+
+func cleared(cookie *http.Cookie) bool {
+	return cookie.MaxAge < 0 || cookie.Value == "" || (!cookie.Expires.IsZero() && !cookie.Expires.After(time.Now()))
 }
 
 func (j *jiraSession) sessionCookieValues() []string {
