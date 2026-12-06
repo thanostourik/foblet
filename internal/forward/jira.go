@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -230,14 +231,22 @@ func (j *jiraSession) login(ctx context.Context, using entry.Entry, send Send) (
 	}
 	defer response.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(response.Body, 1<<16))
-	cookies := slices.DeleteFunc(response.Cookies(), cleared)
+	live := map[string]*http.Cookie{}
+	for _, cookie := range response.Cookies() {
+		if cleared(cookie) {
+			delete(live, cookie.Name)
+		} else {
+			live[cookie.Name] = cookie
+		}
+	}
+	_, xsrf := live[jiraXSRFCookie]
 	var refused error
 	wrongLogin := false
 	switch {
 	case response.StatusCode < 200 || response.StatusCode > 299:
 		refused, wrongLogin = j.loginFailure(request.URL.Host, response.StatusCode)
-	case len(cookies) == 0:
-		refused = fmt.Errorf("the login at %s%s returned no cookie", request.URL.Host, request.URL.Path)
+	case len(live) == 0 || xsrf && len(live) == 1:
+		refused = fmt.Errorf("the login at %s%s returned no session cookie", request.URL.Host, request.URL.Path)
 	}
 	if refused != nil {
 		j.mu.Lock()
@@ -248,7 +257,7 @@ func (j *jiraSession) login(ctx context.Context, using entry.Entry, send Send) (
 	j.mu.Lock()
 	j.rejected = rejection{}
 	j.mu.Unlock()
-	return cookies, nil
+	return slices.Collect(maps.Values(live)), nil
 }
 
 func (j *jiraSession) loginFailure(host string, status int) (err error, wrongLogin bool) {
@@ -329,7 +338,7 @@ func (j *jiraSession) keepCookies(response *http.Response, sentWith int) {
 }
 
 func cleared(cookie *http.Cookie) bool {
-	return cookie.MaxAge < 0 || cookie.Value == "" || (!cookie.Expires.IsZero() && !cookie.Expires.After(time.Now()))
+	return cookie.MaxAge < 0 || cookie.Value == "" || (cookie.MaxAge == 0 && !cookie.Expires.IsZero() && !cookie.Expires.After(time.Now()))
 }
 
 func (j *jiraSession) sessionCookieValues() []string {

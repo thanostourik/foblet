@@ -189,11 +189,17 @@ func (s *Server) send(r *http.Request, to route) (*http.Response, error) {
 		if err != nil {
 			return nil, fmt.Errorf("the front login of the module %q: %w", to.front.Name, err)
 		}
-		secrets = append(secrets, front.Secret, forward.BasicValue(front.Username, front.Secret))
+		frontSecrets := []string{front.Secret, forward.BasicValue(front.Username, front.Secret)}
+		secrets = append(secrets, frontSecrets...)
 		send = func(r *http.Request) (*http.Response, error) {
 			withFront := r.Clone(r.Context())
 			withFront.SetBasicAuth(front.Username, front.Secret)
-			return s.roundTrip(withFront)
+			response, err := s.roundTrip(withFront)
+			// a login may keep this error after the front login's entry has changed
+			if err != nil {
+				return nil, forward.HideInError(err, frontSecrets...)
+			}
+			return response, nil
 		}
 	}
 	var response *http.Response
