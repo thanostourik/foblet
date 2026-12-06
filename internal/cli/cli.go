@@ -29,6 +29,9 @@ const usage = `foblet lets programs use credentials without being able to read t
   sudo foblet apply                     read /etc/foblet/foblet.toml and wire ssh, git and the service
   foblet list                           addresses and names of all entries, never a secret
   foblet status                         what is loaded, what is missing, and why
+  sudo foblet update                    install the latest release if it is newer, after checking
+                                        its signature
+  foblet version                        the version of this foblet
 
 A secret is typed at a prompt or read from a file ("-" reads it from standard input). It is
 never given as an argument.
@@ -48,6 +51,8 @@ func Main(args []string) int {
 		"apply":   apply,
 		"list":    list,
 		"status":  status,
+		"update":  update,
+		"version": showVersion,
 	}
 	command, ok := commands[args[0]]
 	if !ok {

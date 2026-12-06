@@ -71,10 +71,6 @@ func install(args []string) error {
 	if err != nil {
 		return err
 	}
-	programChanged, err := writeFile(binaryPath, string(program), 0o755)
-	if err != nil {
-		return err
-	}
 	serviceUser, err := user.Lookup(config.ServiceUser)
 	if err != nil {
 		if err := run("useradd", "--system", "--user-group", "--home-dir", config.StoreDir, "--no-create-home",
@@ -102,6 +98,10 @@ func install(args []string) error {
 		}
 	}
 	if _, err := config.Load(); err != nil {
+		return err
+	}
+	programChanged, err := writeFile(binaryPath, string(program), 0o755)
+	if err != nil {
 		return err
 	}
 	unitChanged, err := writeFile(unitPath, unit, 0o644)
@@ -138,14 +138,22 @@ func writeFile(path, text string, mode fs.FileMode) (bool, error) {
 		return false, err
 	}
 	// written beside and renamed over: a program file may be running
-	temporary := path + ".new"
-	if err := os.WriteFile(temporary, []byte(text), mode); err != nil {
+	temporary, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-")
+	if err != nil {
 		return false, err
 	}
-	if err := os.Chmod(temporary, mode); err != nil {
-		return false, err
+	defer os.Remove(temporary.Name())
+	_, err = temporary.WriteString(text)
+	if err == nil {
+		err = temporary.Chmod(mode)
 	}
-	return true, os.Rename(temporary, path)
+	if closeErr := temporary.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(temporary.Name(), path)
+	}
+	return err == nil, err
 }
 
 func removeFile(path string) (bool, error) {

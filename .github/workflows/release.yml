@@ -1,0 +1,67 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check the tag
+        run: |
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$ ]]; then
+            echo "::error::$GITHUB_REF_NAME is not a version foblet update understands: use vX.Y.Z or vX.Y.Z-rc.N"
+            exit 1
+          fi
+
+      - name: Check the release key
+        run: |
+          described=$(openssl pkey -pubin -in internal/cli/release-key.pem -noout -text || true)
+          if [[ "$described" != "ED25519 Public-Key:"* ]]; then
+            echo "::error::internal/cli/release-key.pem is not an Ed25519 public key: foblet update could not check any later release"
+            exit 1
+          fi
+
+      - name: Build
+        run: |
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X github.com/thanostourik/foblet/internal/cli.version=$GITHUB_REF_NAME" \
+              -o dist/foblet-linux-$arch .
+          done
+          reported=$(dist/foblet-linux-amd64 version)
+          if [ "$reported" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::foblet-linux-amd64 says it is version $reported, not $GITHUB_REF_NAME"
+            exit 1
+          fi
+          cd dist
+          sha256sum foblet-linux-* > SHA256SUMS
+
+      - name: Sign
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$RELEASE_SIGNING_KEY" ]; then
+            echo "::error::The release environment has no secret RELEASE_SIGNING_KEY"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/release-signing-key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$RELEASE_SIGNING_KEY" > "$key")
+          openssl pkeyutl -sign -rawin -inkey "$key" -in dist/SHA256SUMS -out dist/SHA256SUMS.sig
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
