@@ -172,7 +172,7 @@ func (j *jiraSession) ensureSession(ctx context.Context, using entry.Entry, ende
 	if err != nil {
 		// the ended session's cookies would still be sent, past the pause of a refused login
 		j.mu.Lock()
-		j.session.cookies = nil
+		j.session = session{generation: current.generation + 1}
 		j.mu.Unlock()
 		return 0, err
 	}
@@ -216,6 +216,10 @@ func (j *jiraSession) login(ctx context.Context, using entry.Entry, send Send) (
 	// send is the transport itself, not a client: a redirect must never carry the password elsewhere
 	response, err := send(request)
 	if err != nil {
+		err = fmt.Errorf("the login at %s failed: %w", request.URL.Host, err)
+		j.mu.Lock()
+		j.rejected = rejection{with: using, at: time.Now(), err: err}
+		j.mu.Unlock()
 		return nil, err
 	}
 	defer response.Body.Close()
@@ -299,7 +303,7 @@ func (j *jiraSession) keepCookies(response *http.Response, sentWith int) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	// an answer to a request of an older session, or of an ended one, carries cookies of that one
-	if j.session.generation != sentWith || sessionEnded(response) {
+	if j.session.generation != sentWith || len(j.session.cookies) == 0 || sessionEnded(response) {
 		return
 	}
 	for _, cookie := range response.Cookies() {

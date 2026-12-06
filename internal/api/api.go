@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -167,8 +168,9 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 func (s *Server) loginFor(name string, kind forward.Kind, base *url.URL) forward.Login {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// the path keeps its case: a service under a path may tell upper and lower case apart
-	address := "https://" + strings.ToLower(base.Host) + strings.TrimRight(base.EscapedPath(), "/")
+	// the path keeps its case and spelling: a service under a path may tell upper and lower case
+	// apart, and an entry is looked up by the address as it was written
+	address := "https://" + strings.ToLower(base.Host) + strings.TrimRight(cmp.Or(base.RawPath, base.Path), "/")
 	key := madeKey{kind: name, address: address}
 	if s.made[key] == nil {
 		s.made[key] = kind.New(address, s.lookup)

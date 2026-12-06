@@ -25,7 +25,7 @@ func parse(flags *flag.FlagSet, args []string) ([]string, error) {
 			return nil, errReported
 		}
 		rest := flags.Args()
-		if consumed := args[:len(args)-len(rest)]; len(consumed) > 0 && consumed[len(consumed)-1] == "--" {
+		if stoppedAtSeparator(flags, args[:len(args)-len(rest)]) {
 			return append(positional, rest...), nil
 		}
 		if len(rest) == 0 {
@@ -34,6 +34,19 @@ func parse(flags *flag.FlagSet, args []string) ([]string, error) {
 		positional = append(positional, rest[0])
 		args = rest[1:]
 	}
+}
+
+func stoppedAtSeparator(flags *flag.FlagSet, consumed []string) bool {
+	for i := 0; i < len(consumed); i++ {
+		if consumed[i] == "--" {
+			return true
+		}
+		name, _, withValue := strings.Cut(strings.TrimLeft(consumed[i], "-"), "=")
+		if boolean, ok := flags.Lookup(name).Value.(interface{ IsBoolFlag() bool }); !withValue && !(ok && boolean.IsBoolFlag()) {
+			i++
+		}
+	}
+	return false
 }
 
 var errStdinTwice = errors.New("only one file can be \"-\": standard input can be read once")
