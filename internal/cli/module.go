@@ -58,6 +58,13 @@ func addModule(path string) error {
 	if err := module.Check(together); err != nil {
 		return err
 	}
+	if err := os.MkdirAll(config.ModulesDir, 0o755); err != nil {
+		return err
+	}
+	// the service reads this folder as its own user, whatever umask root has
+	if err := os.Chmod(config.ModulesDir, 0o755); err != nil {
+		return err
+	}
 	if _, err := writeFile(module.Path(config.ModulesDir, name), string(data), 0o644); err != nil {
 		return err
 	}

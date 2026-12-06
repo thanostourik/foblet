@@ -86,7 +86,7 @@ func ValidHost(host string) bool {
 	}
 	if port := parsed.Port(); port != "" {
 		number, err := strconv.Atoi(port)
-		return err == nil && number >= 1 && number <= 65535
+		return err == nil && number >= 1 && number <= 65535 && strconv.Itoa(number) == port
 	}
 	return true
 }
@@ -132,7 +132,11 @@ func Check(modules []Module) error {
 	claimed := map[string]string{}
 	for _, module := range modules {
 		for _, host := range module.Front.Hosts {
-			if other, taken := claimed[host]; taken && other != module.Name {
+			other, taken := claimed[host]
+			if taken && other == module.Name {
+				return fmt.Errorf("module %q lists %s twice", other, host)
+			}
+			if taken {
 				return fmt.Errorf("the modules %q and %q both put a front login on %s", other, module.Name, host)
 			}
 			claimed[host] = module.Name
