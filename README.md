@@ -444,7 +444,8 @@ is the latest.
 
 The signature protects against a release file that was replaced on GitHub and a download that was
 changed on the way. It does not protect against someone who controls the GitHub account and can
-approve a release.
+approve a release. A first install takes the public key from `main`, so it also trusts whoever can
+push to `main`; `sudo foblet update` uses the key built into the installed foblet.
 
 ## Limits
 

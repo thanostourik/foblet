@@ -60,7 +60,7 @@ func update(args []string) error {
 		return err
 	}
 	if !runsAsInstalled() {
-		return fmt.Errorf("run the installed foblet: sudo %s update", binaryPath)
+		return fmt.Errorf("update replaces an installed foblet: install foblet first, or run sudo %s update", binaryPath)
 	}
 	latest, err := latestRelease()
 	if err != nil {
@@ -121,6 +121,9 @@ func update(args []string) error {
 		return refuse("%s says it is version %q", name, strings.TrimSpace(string(said)))
 	}
 	if err := run(file.Name(), "install"); err != nil {
+		if runsAsInstalled() {
+			return fmt.Errorf("%w. foblet was not replaced", err)
+		}
 		return fmt.Errorf("%w. Once it is fixed, run \"sudo foblet install\", then \"sudo systemctl restart foblet\"", err)
 	}
 	fmt.Printf("foblet updated from %s to %s\n", version, latest.Tag)
@@ -128,11 +131,7 @@ func update(args []string) error {
 }
 
 func runsAsInstalled() bool {
-	self, err := os.Executable()
-	if err != nil {
-		return false
-	}
-	running, err := os.Stat(self)
+	running, err := os.Stat("/proc/self/exe")
 	if err != nil {
 		return false
 	}
