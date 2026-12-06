@@ -215,17 +215,16 @@ func (j *jiraSession) login(ctx context.Context, using entry.Entry, send Send) (
 		return nil, paused.err
 	}
 	cookies, wrongLogin, err := j.postLogin(ctx, using, send)
-	switch {
-	case err == nil:
+	if err == nil {
 		j.entry.pause = pause{}
 		return cookies, nil
-	case wrongLogin:
-		err = fmt.Errorf("%w (not tried again until that entry changes, or for an hour)", err)
-		j.entry.pause = pause{with: using, until: time.Now().Add(wrongLoginPause), err: err}
-	default:
-		err = fmt.Errorf("%w (not tried again for a minute)", err)
-		j.entry.pause = pause{with: using, until: time.Now().Add(failedLoginPause), err: err}
 	}
+	length, until := failedLoginPause, "for a minute"
+	if wrongLogin {
+		length, until = wrongLoginPause, "until that entry changes, or for an hour"
+	}
+	err = fmt.Errorf("%w (not tried again %s)", err, until)
+	j.entry.pause = pause{with: using, until: time.Now().Add(length), err: err}
 	return nil, err
 }
 

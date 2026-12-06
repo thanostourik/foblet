@@ -301,7 +301,7 @@ func (j *jiraRun) search(args []string) error {
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", line.Key, cell(line.Status), cell(line.Type), cell(line.Assignee.String()), cell(line.Summary))
 		}
 		switch {
-		case total != nil:
+		case !j.cloud:
 			fmt.Fprintf(w, "%d of %s\n", len(lines), issueCount(*total))
 		case more:
 			fmt.Fprintf(w, "%s, and more match: raise --max to see them\n", issueCount(len(lines)))
