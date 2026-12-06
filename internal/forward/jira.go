@@ -320,8 +320,8 @@ func (j *jiraSession) afterAnswer(response *http.Response, sentWith int) {
 		return
 	}
 	if sessionEnded(response) {
-		// such as a write Jira took as a visitor's: the next request logs in before it is sent
-		if time.Since(j.session.since) >= youngSession {
+		// a write Jira took as a visitor's: the next request logs in before it is sent
+		if response.StatusCode < 400 {
 			j.session.cookies = nil
 		}
 		return
