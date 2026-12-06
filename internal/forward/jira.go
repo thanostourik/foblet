@@ -2,6 +2,7 @@ package forward
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -188,6 +189,11 @@ func (j *jiraSession) ensureSession(ctx context.Context, using entry.Entry, ende
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	// a request that waited here may hold an entry changed since: its old password would count as a
+	// failed login, and end the session of the new one
+	if latest, _, err := j.lookup(ctx, j.address); err != nil || latest != using {
+		return 0, cmp.Or(err, errNoSession)
+	}
 	// not on the caller's context: a caller that gives up must not undo a login that others wait
 	// for, or keep a refused one from being remembered
 	loginCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
@@ -259,7 +265,7 @@ func (j *jiraSession) postLogin(ctx context.Context, using entry.Entry, send Sen
 			cookies[cookie.Name] = cookie.Value
 		}
 	}
-	if _, xsrf := cookies[jiraXSRFCookie]; len(cookies) == 0 || xsrf && len(cookies) == 1 {
+	if !hasSessionCookie(cookies) {
 		return nil, false, fmt.Errorf("the login at %s%s returned no session cookie", request.URL.Host, request.URL.Path)
 	}
 	return cookies, false, nil
@@ -333,6 +339,18 @@ func (j *jiraSession) afterAnswer(response *http.Response, sentWith int) {
 			j.session.cookies[cookie.Name] = cookie.Value
 		}
 	}
+	if !hasSessionCookie(j.session.cookies) {
+		j.session.cookies = nil
+	}
+}
+
+func hasSessionCookie(cookies map[string]string) bool {
+	for name := range cookies {
+		if name != jiraXSRFCookie {
+			return true
+		}
+	}
+	return false
 }
 
 func cleared(cookie *http.Cookie) bool {
