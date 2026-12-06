@@ -57,9 +57,10 @@ openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sig
 
 `install` runs only when every check passed, the same checks `sudo foblet update` makes: `openssl`
 prints `Signature Verified Successfully`, `sha256sum` prints `foblet-linux-amd64: OK` (or `arm64`),
-and the program says it is the version of the release. When a check fails, the block ends with
-`foblet was not installed`: delete the folder and do not run the file. `release-key.pem` is the
-public key that every release is signed with.
+and the program says it is the version of the release (that check prints nothing of its own). When
+a check fails, the block ends with `foblet was not installed`: delete the folder and do not run the
+file. When `install` itself fails, it prints its error first: fix that and run the last line
+again. `release-key.pem` is the public key that every release is signed with.
 
 This copies the program to `/usr/local/bin/foblet`, creates the `foblet` user, the store and
 `/etc/foblet/foblet.toml`, and starts `foblet.service`, which also starts at every boot. Without
