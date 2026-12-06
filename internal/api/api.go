@@ -160,17 +160,18 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 	if _, _, err := s.lookup(r.Context(), address); err != nil {
 		return route{}, http.StatusBadGateway, err
 	}
-	to.login = s.loginFor(name, kind, address)
+	to.login = s.loginFor(name, kind, base)
 	return to, 0, nil
 }
 
-func (s *Server) loginFor(name string, kind forward.Kind, address string) forward.Login {
+func (s *Server) loginFor(name string, kind forward.Kind, base *url.URL) forward.Login {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := madeKey{kind: name, address: entry.Normalize(address)}
-	// the caller's spelling, as a service under a path may tell upper and lower case apart
+	// the path keeps its case: a service under a path may tell upper and lower case apart
+	address := "https://" + module.HostKey(base.Host) + strings.TrimRight(base.EscapedPath(), "/")
+	key := madeKey{kind: name, address: address}
 	if s.made[key] == nil {
-		s.made[key] = kind.New(strings.TrimRight(address, "/"), s.lookup)
+		s.made[key] = kind.New(address, s.lookup)
 	}
 	return s.made[key]
 }

@@ -1,11 +1,13 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"os"
@@ -280,8 +282,9 @@ func (j *jiraRun) search(args []string) error {
 				return jiraFailure(response, err)
 			}
 			found = append(found, page...)
-			more = !response.IsLast && response.NextPageToken != ""
-			if !more || len(page) == 0 {
+			// Jira Cloud may answer a page with no issues that is not the last one
+			more = !response.IsLast && response.NextPageToken != "" && response.NextPageToken != token
+			if !more {
 				break
 			}
 			token = response.NextPageToken
@@ -428,11 +431,13 @@ func (j *jiraRun) view(args []string) error {
 		out.Attachments = append(out.Attachments, attachmentOut{ID: attachment.ID, Filename: attachment.Filename,
 			Size: attachment.Size, MimeType: attachment.MimeType, Created: whenText(attachment.Created), Author: userOf(attachment.Author)})
 	}
-	if fields.Comments != nil {
-		for _, comment := range fields.Comments.Comments {
-			out.Comments = append(out.Comments, commentOut{ID: comment.ID, Author: userOf(&comment.Author),
-				Created: whenText(comment.Created), Body: comment.Body})
-		}
+	comments, err := j.allComments(issue, sent.Fields["comment"])
+	if err != nil {
+		return err
+	}
+	for _, comment := range comments {
+		out.Comments = append(out.Comments, commentOut{ID: comment.ID, Author: userOf(&comment.Author),
+			Created: whenText(comment.Created), Body: comment.Body})
 	}
 	for id, value := range sent.Fields {
 		if !slices.Contains(shownFields, id) && string(value) != "null" {
@@ -482,6 +487,38 @@ func (j *jiraRun) view(args []string) error {
 			fmt.Printf("\ncomment %s by %s, %s\n%s\n", comment.ID, comment.Author, comment.Created, comment.Body)
 		}
 	})
+}
+
+// allComments fetches the comments again, page by page, when the issue holds fewer than Jira counts:
+// Jira Cloud puts only some of them in an issue.
+func (j *jiraRun) allComments(issue jira.Issue, sent json.RawMessage) ([]*jira.Comment, error) {
+	var embedded struct {
+		Comments []*jira.Comment `json:"comments"`
+		Total    int             `json:"total"`
+	}
+	if len(sent) > 0 {
+		if err := json.Unmarshal(sent, &embedded); err != nil {
+			return nil, err
+		}
+	}
+	if len(embedded.Comments) >= embedded.Total {
+		return embedded.Comments, nil
+	}
+	var all []*jira.Comment
+	for len(all) < embedded.Total {
+		var page struct {
+			Comments []*jira.Comment `json:"comments"`
+		}
+		path := fmt.Sprintf("%s?startAt=%d&maxResults=100", issuePath(issue.Key, "comment"), len(all))
+		if err := j.do(http.MethodGet, path, nil, &page); err != nil {
+			return nil, err
+		}
+		if len(page.Comments) == 0 {
+			break
+		}
+		all = append(all, page.Comments...)
+	}
+	return all, nil
 }
 
 func (j *jiraRun) create(args []string) error {
@@ -718,9 +755,14 @@ func (j *jiraRun) download(args []string) error {
 		chosen = nil
 		for _, name := range wanted {
 			var matches []*jira.Attachment
-			for _, attachment := range all {
-				if attachment.ID == name || attachment.Filename == name {
-					matches = append(matches, attachment)
+			for _, byID := range []bool{true, false} {
+				for _, attachment := range all {
+					if (byID && attachment.ID == name) || (!byID && attachment.Filename == name) {
+						matches = append(matches, attachment)
+					}
+				}
+				if len(matches) > 0 {
+					break
 				}
 			}
 			switch {
@@ -813,16 +855,11 @@ func (j *jiraRun) upload(args []string) error {
 	key := positional[0]
 	var uploaded []attachmentOut
 	for _, path := range positional[1:] {
-		file, err := os.Open(path)
+		added, err := j.attach(key, path)
 		if err != nil {
 			return err
 		}
-		added, response, err := j.client.Issue.PostAttachment(url.PathEscape(key), file, filepath.Base(path))
-		file.Close()
-		if err != nil {
-			return jiraFailure(response, err)
-		}
-		for _, attachment := range *added {
+		for _, attachment := range added {
 			uploaded = append(uploaded, attachmentOut{ID: attachment.ID, Filename: attachment.Filename, Size: attachment.Size,
 				MimeType: attachment.MimeType, Created: whenText(attachment.Created), Author: userOf(attachment.Author)})
 		}
@@ -832,6 +869,44 @@ func (j *jiraRun) upload(args []string) error {
 			fmt.Fprintf(w, "uploaded %s to %s as attachment %s (%d bytes)\n", attachment.Filename, key, attachment.ID, attachment.Size)
 		}
 	})
+}
+
+func (j *jiraRun) attach(key, path string) ([]jira.Attachment, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	var head bytes.Buffer
+	form := multipart.NewWriter(&head)
+	if _, err := form.CreateFormFile("file", filepath.Base(path)); err != nil {
+		return nil, err
+	}
+	// what form.Close would write after the file, written here so the file streams from disk
+	tail := "\r\n--" + form.Boundary() + "--\r\n"
+	body := io.MultiReader(&head, file, strings.NewReader(tail))
+	request, err := http.NewRequest(http.MethodPost, j.base.String()+"/"+issuePath(key, "attachments"), body)
+	if err != nil {
+		return nil, err
+	}
+	request.ContentLength = int64(head.Len()) + info.Size() + int64(len(tail))
+	request.Header.Set("Content-Type", form.FormDataContentType())
+	request.Header.Set("X-Atlassian-Token", "no-check")
+	request.Header.Set("Accept", "application/json")
+	response, err := j.web.Do(request)
+	if err != nil {
+		return nil, jiraFailure(nil, err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode > 299 {
+		return nil, jiraFailure(&jira.Response{Response: response}, nil)
+	}
+	var added []jira.Attachment
+	return added, json.NewDecoder(response.Body).Decode(&added)
 }
 
 func (j *jiraRun) api(args []string) error {

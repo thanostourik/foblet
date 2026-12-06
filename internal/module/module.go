@@ -46,10 +46,11 @@ func NameOf(path string) (string, error) {
 	if !isTOML || !ValidName(name) {
 		return "", fmt.Errorf("a module file is named <name>.toml, with lower case letters, digits, - and _ in the name, got %q", base)
 	}
-	if slices.ContainsFunc(Officials, func(o Official) bool { return o.Name == name }) {
-		return "", fmt.Errorf("%q is the name of an official module, built into foblet: give the file another name", name)
-	}
 	return name, nil
+}
+
+func IsOfficial(name string) bool {
+	return slices.ContainsFunc(Officials, func(o Official) bool { return o.Name == name })
 }
 
 func ValidName(name string) bool {

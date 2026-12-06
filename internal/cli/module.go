@@ -37,6 +37,9 @@ func addModule(path string) error {
 	if err != nil {
 		return err
 	}
+	if module.IsOfficial(name) {
+		return fmt.Errorf("%q is the name of an official module, built into foblet: give the file another name", name)
+	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/andygrunwald/go-jira"
 
@@ -20,10 +21,15 @@ import (
 	"github.com/thanostourik/foblet/internal/forward"
 )
 
-const redirectLimit = 10
+const (
+	redirectLimit = 10
+	// the service may log in to Jira first, which it gives 30 seconds
+	answerTimeout = 2 * time.Minute
+)
 
 func jiraHTTPClient(address *url.URL) *http.Client {
 	socket := &http.Transport{
+		ResponseHeaderTimeout: answerTimeout,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var dialer net.Dialer
 			conn, err := dialer.DialContext(ctx, "unix", config.APISocket)
@@ -34,6 +40,7 @@ func jiraHTTPClient(address *url.URL) *http.Client {
 		},
 	}
 	direct := http.DefaultTransport.(*http.Transport).Clone()
+	direct.ResponseHeaderTimeout = answerTimeout
 	transport := roundTripper(func(r *http.Request) (*http.Response, error) {
 		if r.URL.Scheme != "https" {
 			return nil, fmt.Errorf("foblet sends Jira requests only over https, not to %s", r.URL.Redacted())
