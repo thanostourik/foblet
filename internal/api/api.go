@@ -1,7 +1,6 @@
 package api
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -146,7 +145,7 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 		return route{}, http.StatusBadRequest, fmt.Errorf("there is no login %q, only %s", name, strings.Join(slices.Sorted(maps.Keys(logins)), ", "))
 	}
 	base, err := url.Parse(address)
-	if err != nil || base.Scheme != "https" || !module.ValidHost(base.Host) || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+	if err != nil || base.Scheme != "https" || !module.ValidHost(base.Host) || base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
 		return route{}, http.StatusBadRequest, fmt.Errorf("%s must look like https://host or https://host/path, got %q", addressHeader, address)
 	}
 	// a login goes only to the address of its own entry
@@ -161,16 +160,18 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 	if _, _, err := s.lookup(r.Context(), address); err != nil {
 		return route{}, http.StatusBadGateway, err
 	}
-	to.login = s.loginFor(name, kind, base)
+	to.login = s.loginFor(name, kind, address)
 	return to, 0, nil
 }
 
-func (s *Server) loginFor(name string, kind forward.Kind, base *url.URL) forward.Login {
+func (s *Server) loginFor(name string, kind forward.Kind, written string) forward.Login {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	// the path keeps its case and spelling: a service under a path may tell upper and lower case
-	// apart, and an entry is looked up by the address as it was written
-	address := "https://" + strings.ToLower(base.Host) + strings.TrimRight(cmp.Or(base.RawPath, base.Path), "/")
+	// the path as written: a service under a path may tell upper and lower case apart, and an
+	// entry is looked up by the address as it was written, escapes included
+	_, afterScheme, _ := strings.Cut(written, "://")
+	host, path, _ := strings.Cut(afterScheme, "/")
+	address := "https://" + strings.ToLower(host) + strings.TrimRight("/"+path, "/")
 	key := madeKey{kind: name, address: address}
 	if s.made[key] == nil {
 		s.made[key] = kind.New(address, s.lookup)

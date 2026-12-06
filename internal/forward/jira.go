@@ -27,6 +27,8 @@ const (
 	// a 401 this soon after a login is about something other than the session
 	youngSession = 10 * time.Second
 	replayLimit  = 16 << 20
+	// the token Jira's pages read to send forms back; it is no login, and pages break without it
+	jiraXSRFCookie = "atlassian.xsrf.token"
 )
 
 var Jira = Kind{UsesAuthorization: JiraCloud, New: func(address string, lookup entry.Lookup) Login {
@@ -43,6 +45,8 @@ func JiraCloud(address string) bool {
 
 var (
 	errOwnLogin  = errors.New("this login keeps its own Jira session, and does not forward a login or logout")
+	errResend    = errors.New("Jira had ended the session, and foblet logged in again, but it keeps no body over 16 MiB to send twice: send the request again")
+	errNoSession = errors.New("the Jira session ended while this request waited, and logging in again failed: send the request again")
 	errAnonymous = errors.New("Jira answered as if nobody were logged in, though foblet had just logged in: it did not take the session")
 )
 
@@ -58,11 +62,11 @@ type jiraSession struct {
 }
 
 type session struct {
-	cookies    map[string]string
-	fromLogin  []string
-	generation int
-	madeWith   entry.Entry
-	since      time.Time
+	cookies       map[string]string
+	secretCookies []string
+	generation    int
+	madeWith      entry.Entry
+	since         time.Time
 }
 
 type rejection struct {
@@ -115,7 +119,11 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 			response.Body.Close()
 			return nil, secrets(), err
 		}
-		if renewed != generation && replayable {
+		if renewed != generation && !replayable {
+			response.Body.Close()
+			return nil, secrets(), errResend
+		}
+		if renewed != generation {
 			io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 			response.Body.Close()
 			if response, generation, err = j.send(r, body, replayable, send, sent); err != nil {
@@ -181,10 +189,8 @@ func (j *jiraSession) ensureSession(ctx context.Context, using entry.Entry, ende
 	j.session = session{cookies: map[string]string{}, generation: current.generation + 1, madeWith: using, since: time.Now()}
 	for _, cookie := range cookies {
 		j.session.cookies[cookie.Name] = cookie.Value
-		// a cookie that pages may read is not a secret: Jira prints such a one into its pages,
-		// where blanking it would break them
-		if cookie.HttpOnly {
-			j.session.fromLogin = append(j.session.fromLogin, cookie.Name)
+		if cookie.Name != jiraXSRFCookie {
+			j.session.secretCookies = append(j.session.secretCookies, cookie.Name)
 		}
 	}
 	return j.session.generation, nil
@@ -284,11 +290,15 @@ func (j *jiraSession) send(r *http.Request, body []byte, replayable bool, send S
 		out.Header.Set("X-Atlassian-Token", "no-check")
 	}
 	j.mu.Lock()
+	if len(j.session.cookies) == 0 {
+		j.mu.Unlock()
+		return nil, 0, errNoSession
+	}
 	generation := j.session.generation
 	pairs := make([]string, 0, len(j.session.cookies))
 	for name, value := range j.session.cookies {
 		pairs = append(pairs, name+"="+value)
-		if slices.Contains(j.session.fromLogin, name) {
+		if slices.Contains(j.session.secretCookies, name) {
 			sent[value] = true
 		}
 	}
@@ -309,8 +319,8 @@ func (j *jiraSession) keepCookies(response *http.Response, sentWith int) {
 	for _, cookie := range response.Cookies() {
 		if cookie.MaxAge >= 0 && cookie.Value != "" {
 			j.session.cookies[cookie.Name] = cookie.Value
-			if cookie.HttpOnly && !slices.Contains(j.session.fromLogin, cookie.Name) {
-				j.session.fromLogin = append(j.session.fromLogin, cookie.Name)
+			if cookie.Name != jiraXSRFCookie && !slices.Contains(j.session.secretCookies, cookie.Name) {
+				j.session.secretCookies = append(j.session.secretCookies, cookie.Name)
 			}
 		}
 	}
@@ -319,8 +329,8 @@ func (j *jiraSession) keepCookies(response *http.Response, sentWith int) {
 func (j *jiraSession) sessionCookieValues() []string {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	values := make([]string, 0, len(j.session.fromLogin))
-	for _, name := range j.session.fromLogin {
+	values := make([]string, 0, len(j.session.secretCookies))
+	for _, name := range j.session.secretCookies {
 		values = append(values, j.session.cookies[name])
 	}
 	return values

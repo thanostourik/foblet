@@ -129,7 +129,7 @@ func (j *jiraRun) parse(flags *flag.FlagSet, args []string, usage string, valid 
 		return nil, errors.New("name the Jira with --url, such as --url https://jira.example.com")
 	}
 	base, err := url.Parse(strings.TrimRight(j.url, "/"))
-	if err != nil || base.Scheme != "https" || !module.ValidHost(base.Host) || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+	if err != nil || base.Scheme != "https" || !module.ValidHost(base.Host) || base.User != nil || base.RawQuery != "" || base.ForceQuery || base.Fragment != "" {
 		return nil, fmt.Errorf("--url must look like https://jira.example.com or https://example.com/jira, got %q", j.url)
 	}
 	j.base, j.cloud = base, forward.JiraCloud(base.String())
@@ -924,6 +924,10 @@ func (t textOrNumber) when() string {
 }
 
 func (j *jiraRun) attach(key, path string) ([]uploaded, error) {
+	// opening a named pipe would wait for a writer
+	if info, err := os.Stat(path); err == nil && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a file", path)
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
