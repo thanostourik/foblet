@@ -43,7 +43,7 @@ func JiraCloud(address string) bool {
 
 var (
 	errOwnLogin  = errors.New("this login keeps its own Jira session, and does not forward a login or logout")
-	errAnonymous = errors.New("Jira answered as if nobody were logged in, just after foblet logged in: it did not take the session")
+	errAnonymous = errors.New("Jira answered as if nobody were logged in, though foblet had just logged in: it did not take the session")
 )
 
 type jiraSession struct {
@@ -98,36 +98,34 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 		}
 		replayable = len(body) <= replayLimit
 	}
-	generation, err := j.ensureSession(r.Context(), using, 0, send)
+	if _, err := j.ensureSession(r.Context(), using, 0, send); err != nil {
+		return nil, secrets(), err
+	}
+	response, generation, err := j.send(r, body, replayable, send, sent)
 	if err != nil {
 		return nil, secrets(), err
 	}
-	response, err := j.send(r, body, replayable, send, sent)
-	if err != nil {
-		return nil, secrets(), err
-	}
-	if sessionEnded(response) {
+	reading := r.Method == http.MethodGet || r.Method == http.MethodHead
+	refused := response.StatusCode >= 400 && response.StatusCode < 500
+	// a write that Jira took without a session is done, and must not be done twice: its answer
+	// goes back as it is
+	if sessionEnded(response) && (reading || refused) {
 		renewed, err := j.ensureSession(r.Context(), using, generation, send)
 		if err != nil {
 			response.Body.Close()
 			return nil, secrets(), err
 		}
-		// a session too young to renew that Jira already answers as a visitor's would show the
-		// visitor's answer, such as no issues, as if it were the user's
-		if renewed == generation && response.StatusCode < 400 {
-			response.Body.Close()
-			return nil, secrets(), errAnonymous
-		}
-		// a write that Jira took without a session is done, and must not be done twice
-		refused := response.StatusCode >= 400 && response.StatusCode < 500
-		again := refused || r.Method == http.MethodGet || r.Method == http.MethodHead
-		if renewed != generation && replayable && again {
+		if renewed != generation && replayable {
 			io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 			response.Body.Close()
-			generation = renewed
-			if response, err = j.send(r, body, replayable, send, sent); err != nil {
+			if response, generation, err = j.send(r, body, replayable, send, sent); err != nil {
 				return nil, secrets(), err
 			}
+		}
+		// a visitor's answer, such as no issues, must not pass for the user's
+		if sessionEnded(response) && response.StatusCode < 400 {
+			response.Body.Close()
+			return nil, secrets(), errAnonymous
 		}
 	}
 	j.keepCookies(response, generation)
@@ -257,7 +255,7 @@ func sessionEnded(response *http.Response) bool {
 		strings.EqualFold(strings.TrimSpace(response.Header.Get("X-AUSERNAME")), "anonymous")
 }
 
-func (j *jiraSession) send(r *http.Request, body []byte, replayable bool, send Send, sent map[string]bool) (*http.Response, error) {
+func (j *jiraSession) send(r *http.Request, body []byte, replayable bool, send Send, sent map[string]bool) (*http.Response, int, error) {
 	out := r.Clone(r.Context())
 	switch {
 	case r.Body == nil:
@@ -278,6 +276,7 @@ func (j *jiraSession) send(r *http.Request, body []byte, replayable bool, send S
 		out.Header.Set("X-Atlassian-Token", "no-check")
 	}
 	j.mu.Lock()
+	generation := j.session.generation
 	pairs := make([]string, 0, len(j.session.cookies))
 	for name, value := range j.session.cookies {
 		pairs = append(pairs, name+"="+value)
@@ -288,7 +287,8 @@ func (j *jiraSession) send(r *http.Request, body []byte, replayable bool, send S
 	j.mu.Unlock()
 	sort.Strings(pairs)
 	out.Header.Set("Cookie", strings.Join(pairs, "; "))
-	return send(out)
+	response, err := send(out)
+	return response, generation, err
 }
 
 func (j *jiraSession) keepCookies(response *http.Response, sentWith int) {

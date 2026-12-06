@@ -168,7 +168,7 @@ func (s *Server) loginFor(name string, kind forward.Kind, base *url.URL) forward
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// the path keeps its case: a service under a path may tell upper and lower case apart
-	address := "https://" + module.HostKey(base.Host) + strings.TrimRight(base.EscapedPath(), "/")
+	address := "https://" + strings.ToLower(base.Host) + strings.TrimRight(base.EscapedPath(), "/")
 	key := madeKey{kind: name, address: address}
 	if s.made[key] == nil {
 		s.made[key] = kind.New(address, s.lookup)

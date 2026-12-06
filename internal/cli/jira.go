@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -321,13 +322,20 @@ func (j *jiraRun) search(args []string) error {
 		}
 		switch {
 		case total != nil:
-			fmt.Fprintf(w, "%d of %d issues\n", len(lines), *total)
+			fmt.Fprintf(w, "%d of %s\n", len(lines), issueCount(*total))
 		case more:
-			fmt.Fprintf(w, "%d issues, and more match: raise --max to see them\n", len(lines))
+			fmt.Fprintf(w, "%s, and more match: raise --max to see them\n", issueCount(len(lines)))
 		default:
-			fmt.Fprintf(w, "%d issues\n", len(lines))
+			fmt.Fprintf(w, "%s\n", issueCount(len(lines)))
 		}
 	})
+}
+
+func issueCount(count int) string {
+	if count == 1 {
+		return "1 issue"
+	}
+	return fmt.Sprintf("%d issues", count)
 }
 
 type linkOut struct {
@@ -853,25 +861,59 @@ func (j *jiraRun) upload(args []string) error {
 		return err
 	}
 	key := positional[0]
-	var uploaded []attachmentOut
+	var done []attachmentOut
 	for _, path := range positional[1:] {
 		added, err := j.attach(key, path)
 		if err != nil {
 			return err
 		}
 		for _, attachment := range added {
-			uploaded = append(uploaded, attachmentOut{ID: attachment.ID, Filename: attachment.Filename, Size: attachment.Size,
-				MimeType: attachment.MimeType, Created: whenText(attachment.Created), Author: userOf(attachment.Author)})
+			done = append(done, attachmentOut{ID: string(attachment.ID), Filename: attachment.Filename, Size: attachment.Size,
+				MimeType: attachment.MimeType, Created: attachment.Created.when(), Author: userOf(attachment.Author)})
 		}
 	}
-	return j.print(uploaded, func(w *tabwriter.Writer) {
-		for _, attachment := range uploaded {
+	return j.print(done, func(w *tabwriter.Writer) {
+		for _, attachment := range done {
 			fmt.Fprintf(w, "uploaded %s to %s as attachment %s (%d bytes)\n", attachment.Filename, key, attachment.ID, attachment.Size)
 		}
 	})
 }
 
-func (j *jiraRun) attach(key, path string) ([]jira.Attachment, error) {
+type uploaded struct {
+	ID       textOrNumber `json:"id"`
+	Filename string       `json:"filename"`
+	Size     int          `json:"size"`
+	MimeType string       `json:"mimeType"`
+	Created  textOrNumber `json:"created"`
+	Author   *jira.User   `json:"author"`
+}
+
+// textOrNumber takes a value Jira sends as text or, in Jira Cloud's answer to an upload, as a
+// number: the id, and the time in milliseconds.
+type textOrNumber string
+
+func (t *textOrNumber) UnmarshalJSON(data []byte) error {
+	var text string
+	if json.Unmarshal(data, &text) == nil {
+		*t = textOrNumber(text)
+		return nil
+	}
+	var number json.Number
+	if err := json.Unmarshal(data, &number); err != nil {
+		return err
+	}
+	*t = textOrNumber(number)
+	return nil
+}
+
+func (t textOrNumber) when() string {
+	if millis, err := strconv.ParseInt(string(t), 10, 64); err == nil {
+		return time.UnixMilli(millis).UTC().Format(time.RFC3339)
+	}
+	return whenText(string(t))
+}
+
+func (j *jiraRun) attach(key, path string) ([]uploaded, error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -905,7 +947,7 @@ func (j *jiraRun) attach(key, path string) ([]jira.Attachment, error) {
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return nil, jiraFailure(&jira.Response{Response: response}, nil)
 	}
-	var added []jira.Attachment
+	var added []uploaded
 	return added, json.NewDecoder(response.Body).Decode(&added)
 }
 
