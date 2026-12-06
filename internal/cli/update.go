@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"bytes"
+	"cmp"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
@@ -11,14 +13,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -27,8 +28,12 @@ const latestReleaseURL = "https://api.github.com/repos/thanostourik/foblet/relea
 
 var version = "dev"
 
+var versionPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$`)
+
 //go:embed release-key.pem
 var releaseKeyFile []byte
+
+var releaseClient = &http.Client{Timeout: 5 * time.Minute}
 
 type release struct {
 	Tag    string `json:"tag_name"`
@@ -37,8 +42,6 @@ type release struct {
 		URL  string `json:"browser_download_url"`
 	} `json:"assets"`
 }
-
-var releaseClient = &http.Client{Timeout: 5 * time.Minute}
 
 func showVersion(args []string) error {
 	if len(args) != 0 {
@@ -59,7 +62,7 @@ func update(args []string) error {
 	if err != nil {
 		return err
 	}
-	if !runsAsInstalled() {
+	if !runningInstalledCopy() {
 		return fmt.Errorf("update replaces an installed foblet: install foblet first, or run sudo %s update", binaryPath)
 	}
 	latest, err := latestRelease()
@@ -70,67 +73,25 @@ func update(args []string) error {
 	if !ok {
 		return fmt.Errorf("the latest release has a version foblet does not understand: %q", latest.Tag)
 	}
-	if installed, ok := parseVersion(version); ok && slices.Compare(latestVersion, installed) <= 0 {
+	if installed, ok := parseVersion(version); ok && compareVersions(latestVersion, installed) <= 0 {
 		return nil
 	}
-
-	refuse := func(reason string, args ...any) error {
-		return fmt.Errorf("%s: %s. Nothing was changed", latest.Tag, fmt.Sprintf(reason, args...))
-	}
-	sums, err := latest.download("SHA256SUMS")
+	program, err := latest.fetchProgram(key)
 	if err != nil {
-		return refuse("%v", err)
+		return refused(latest.Tag, err)
 	}
-	signature, err := latest.download("SHA256SUMS.sig")
-	if err != nil {
-		return refuse("%v", err)
-	}
-	if !ed25519.Verify(key, sums, signature) {
-		return refuse("the signature of SHA256SUMS does not match foblet's release key")
-	}
-	name := "foblet-linux-" + runtime.GOARCH
-	program, err := latest.download(name)
-	if err != nil {
-		return refuse("%v", err)
-	}
-	if !listedIn(sums, name, program) {
-		return refuse("%s does not match its checksum in SHA256SUMS", name)
-	}
-
-	file, err := os.CreateTemp(filepath.Dir(binaryPath), "foblet-update-")
-	if err != nil {
+	if err := installProgram(latest.Tag, program); err != nil {
 		return err
-	}
-	defer os.Remove(file.Name())
-	if _, err := file.Write(program); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Chmod(0o700); err != nil {
-		file.Close()
-		return err
-	}
-	if err := file.Close(); err != nil {
-		return err
-	}
-	said, err := exec.Command(file.Name(), "version").Output()
-	if err != nil {
-		return refuse("%s does not run on this machine: %v", name, err)
-	}
-	if strings.TrimSpace(string(said)) != latest.Tag {
-		return refuse("%s says it is version %q", name, strings.TrimSpace(string(said)))
-	}
-	if err := run(file.Name(), "install"); err != nil {
-		if runsAsInstalled() {
-			return fmt.Errorf("%w. foblet was not replaced", err)
-		}
-		return fmt.Errorf("%w. Once it is fixed, run \"sudo foblet install\", then \"sudo systemctl restart foblet\"", err)
 	}
 	fmt.Printf("foblet updated from %s to %s\n", version, latest.Tag)
 	return nil
 }
 
-func runsAsInstalled() bool {
+func refused(tag string, reason error) error {
+	return fmt.Errorf("%s: %w. Nothing was changed", tag, reason)
+}
+
+func runningInstalledCopy() bool {
 	running, err := os.Stat("/proc/self/exe")
 	if err != nil {
 		return false
@@ -173,6 +134,29 @@ func latestRelease() (release, error) {
 	return latest, json.NewDecoder(response.Body).Decode(&latest)
 }
 
+func (r release) fetchProgram(key ed25519.PublicKey) ([]byte, error) {
+	sums, err := r.download("SHA256SUMS")
+	if err != nil {
+		return nil, err
+	}
+	signature, err := r.download("SHA256SUMS.sig")
+	if err != nil {
+		return nil, err
+	}
+	if !ed25519.Verify(key, sums, signature) {
+		return nil, errors.New("the signature of SHA256SUMS does not match foblet's release key")
+	}
+	name := "foblet-linux-" + runtime.GOARCH
+	program, err := r.download(name)
+	if err != nil {
+		return nil, err
+	}
+	if !listedIn(sums, name, program) {
+		return nil, fmt.Errorf("%s does not match its checksum in SHA256SUMS", name)
+	}
+	return program, nil
+}
+
 func (r release) download(name string) ([]byte, error) {
 	for _, asset := range r.Assets {
 		if asset.Name != name {
@@ -202,25 +186,50 @@ func listedIn(sums []byte, name string, program []byte) bool {
 	return false
 }
 
-const notACandidate = math.MaxInt
+func installProgram(tag string, program []byte) error {
+	folder, err := os.MkdirTemp(filepath.Dir(binaryPath), ".foblet-update-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(folder)
+	staged := filepath.Join(folder, "foblet")
+	if err := os.WriteFile(staged, program, 0o755); err != nil {
+		return err
+	}
+	said, err := exec.Command(staged, "version").Output()
+	if err != nil {
+		return refused(tag, fmt.Errorf("the program does not run on this machine: %w", err))
+	}
+	if reported := strings.TrimSpace(string(said)); reported != tag {
+		return refused(tag, fmt.Errorf("the program says it is version %q", reported))
+	}
+	if err := run(staged, "install"); err != nil {
+		if installed, _ := os.ReadFile(binaryPath); !bytes.Equal(installed, program) {
+			return fmt.Errorf("%w. foblet was not replaced", err)
+		}
+		return fmt.Errorf("%w. Once it is fixed, run \"sudo foblet install\", then \"sudo systemctl restart foblet\"", err)
+	}
+	return nil
+}
 
-func parseVersion(text string) ([]int, bool) {
-	numbers, found := strings.CutPrefix(text, "v")
-	core, candidate, isCandidate := strings.Cut(numbers, "-rc.")
-	parts := strings.Split(core, ".")
-	if !found || len(parts) != 3 {
+const (
+	rankCandidate = "0"
+	rankRelease   = "1"
+)
+
+func parseVersion(text string) ([]string, bool) {
+	match := versionPattern.FindStringSubmatch(text)
+	if match == nil {
 		return nil, false
 	}
-	if !isCandidate {
-		candidate = strconv.Itoa(notACandidate)
+	if match[5] == "" {
+		return []string{match[1], match[2], match[3], rankRelease}, true
 	}
-	var parsed []int
-	for _, part := range append(parts, candidate) {
-		number, err := strconv.Atoi(part)
-		if err != nil || number < 0 {
-			return nil, false
-		}
-		parsed = append(parsed, number)
-	}
-	return parsed, true
+	return []string{match[1], match[2], match[3], rankCandidate, match[5]}, true
+}
+
+func compareVersions(a, b []string) int {
+	return slices.CompareFunc(a, b, func(x, y string) int {
+		return cmp.Or(cmp.Compare(len(x), len(y)), strings.Compare(x, y))
+	})
 }

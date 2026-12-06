@@ -138,14 +138,22 @@ func writeFile(path, text string, mode fs.FileMode) (bool, error) {
 		return false, err
 	}
 	// written beside and renamed over: a program file may be running
-	temporary := path + ".new"
-	if err := os.WriteFile(temporary, []byte(text), mode); err != nil {
+	temporary, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-")
+	if err != nil {
 		return false, err
 	}
-	if err := os.Chmod(temporary, mode); err != nil {
+	defer os.Remove(temporary.Name())
+	_, err = temporary.WriteString(text)
+	if closeErr := temporary.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Chmod(temporary.Name(), mode)
+	}
+	if err != nil {
 		return false, err
 	}
-	return true, os.Rename(temporary, path)
+	return true, os.Rename(temporary.Name(), path)
 }
 
 func removeFile(path string) (bool, error) {

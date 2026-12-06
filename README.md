@@ -369,8 +369,8 @@ Then delete the `[include]` lines for `/etc/foblet/gitconfig` from `/etc/gitconf
 ## Releases
 
 For the maintainer. A tag such as `v0.1.0` starts the release workflow
-(`.github/workflows/release.yml`). It builds foblet for Linux amd64 and arm64, writes the
-checksums of both to `SHA256SUMS`, signs that file with the release key into `SHA256SUMS.sig`, and
+(`.github/workflows/release.yml`). It builds foblet for Linux amd64 and arm64, checks that the
+amd64 build says it is the tag's version, writes the checksums of both to `SHA256SUMS`, signs that file with the release key into `SHA256SUMS.sig`, and
 publishes all four files as the GitHub release of that tag.
 
 ### Make the release key (once)
@@ -428,8 +428,8 @@ Then open the run under **Actions**, click **Review deployments**, tick `release
 **Approve and deploy**. When it ends, the release has four files: `foblet-linux-amd64`,
 `foblet-linux-arm64`, `SHA256SUMS` and `SHA256SUMS.sig`.
 
-A version is `vX.Y.Z`, or `vX.Y.Z-rc.N` for a release candidate. The workflow refuses any other
-tag. A candidate comes before its release: `v0.1.0-rc.2` is older than `v0.1.0`. Every tag makes
+A version is `vX.Y.Z`, or `vX.Y.Z-rc.N` for a release candidate, with numbers written without
+leading zeros. The workflow refuses any other tag. A candidate comes before its release: `v0.1.0-rc.2` is older than `v0.1.0`. Every tag makes
 an ordinary release, so a candidate is what `sudo foblet update` and a first install take while it
 is the latest.
 
