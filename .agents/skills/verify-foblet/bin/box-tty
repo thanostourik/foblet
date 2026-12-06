@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# box-tty <prompt>=<answer>... -- <command...>: run a command as root in the feature's box on a real terminal (docker exec -t).
+# Each answer is typed (with a line break) once its prompt text shows in the output, in order; a prompt shown never
+# gets an answer typed early. Prints the terminal's output; exits with the command's code, or 124 after 30 s.
+#   box-tty 'Username (optional): =me' 'Secret: =s3cret' -- foblet set verify-x-key
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+container=$("$VERIFY_SKILL/bin/box" name)
+exec python3 -I - "$container" "$@" <<'PY'
+import os, pty, select, sys, time
+container, args = sys.argv[1], sys.argv[2:]
+split = args.index("--")
+pairs = [a.split("=", 1) for a in args[:split]]
+command = args[split + 1:]
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp("docker", ["docker", "exec", "-it", container] + command)
+out = b""
+deadline = time.time() + 30
+pending = list(pairs)
+seen = 0
+status = None
+while time.time() < deadline:
+    ready, _, _ = select.select([fd], [], [], 0.2)
+    if ready:
+        try:
+            data = os.read(fd, 4096)
+        except OSError:
+            data = b""
+        if not data:
+            break
+        out += data
+        sys.stdout.buffer.write(data)
+        sys.stdout.buffer.flush()
+        if pending and pending[0][0].encode() in out[seen:]:
+            seen = len(out)
+            os.write(fd, pending.pop(0)[1].encode() + b"\n")
+else:
+    os.kill(pid, 9)
+    os.waitpid(pid, 0)
+    sys.stderr.write("box-tty: timed out waiting for " + (pending[0][0] if pending else "the command to end") + "\n")
+    sys.exit(124)
+_, status = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(status))
+PY

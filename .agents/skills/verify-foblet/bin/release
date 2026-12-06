@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# release: what the GitHub stub answers the feature's box (BOX picks another box) for foblet's latest release.
+#   release publish <tag> [--says <version>] [--bad-signature] [--bad-checksum] [--without <asset>]...
+#       a release <tag> whose foblet-linux-amd64 is the run's test build saying <version> (default <tag>), with
+#       SHA256SUMS and SHA256SUMS.sig signed by the run's release key, which the run's foblet holds
+#       --bad-signature signs with another key; --bad-checksum lists a wrong checksum; --without leaves an asset out
+#   release clear     GitHub answers 404 for the latest release
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+source "$VERIFY_SKILL/bin/env.sh"
+[[ -n "${VERIFY_RUN_DIR:-}" ]] || { echo "release: no run environment; run bin/verify up" >&2; exit 2; }
+box=$("$VERIFY_SKILL/bin/box" name)
+ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$VERIFY_NETWORK\").IPAddress}}" "$box" 2> /dev/null) || true
+[[ -n "$ip" ]] || { echo "release: the box $box is not running; run box up first" >&2; exit 1; }
+folder=$VERIFY_RUN_DIR/data/github/$ip
+command=${1:?usage: see the header of bin/release}
+shift
+case $command in
+  clear) rm -rf "$folder" ;;
+  publish)
+    tag=${1:?usage: release publish <tag> [options]}
+    shift
+    says=$tag bad_signature="" bad_checksum="" without=()
+    while (($#)); do
+      case $1 in
+        --says) says=${2:?--says needs a version}; shift 2 ;;
+        --bad-signature) bad_signature=1; shift ;;
+        --bad-checksum) bad_checksum=1; shift ;;
+        --without) without+=("${2:?--without needs an asset name}"); shift 2 ;;
+        *) echo "release: unknown option $1" >&2; exit 2 ;;
+      esac
+    done
+    keys=$("$VERIFY_SKILL/bin/release-key")
+    program=$VERIFY_SKILL/.cache/build/release-$(sha256sum "$VERIFY_RUN_DIR/foblet" | cut -c 1-12)-$says/foblet
+    [[ -x "$program" ]] || "$VERIFY_SKILL/bin/test-build.sh" "$says" "$program"
+    rm -rf "$folder"
+    mkdir -p "$folder/files"
+    cp "$program" "$folder/files/foblet-linux-amd64"
+    sum=$(sha256sum "$program" | cut -d' ' -f1)
+    [[ -z "$bad_checksum" ]] || sum=$(printf '%s' "$sum" | tr '0-9a-f' '1-9a-f0')
+    printf '%s  foblet-linux-amd64\n%s  foblet-linux-arm64\n' "$sum" "$(printf 'arm64' | sha256sum | cut -d' ' -f1)" > "$folder/files/SHA256SUMS"
+    signer=$keys/private.pem
+    if [[ -n "$bad_signature" ]]; then
+      signer=$folder/other-key.pem
+      openssl genpkey -algorithm ed25519 -out "$signer"
+    fi
+    openssl pkeyutl -sign -inkey "$signer" -rawin -in "$folder/files/SHA256SUMS" -out "$folder/files/SHA256SUMS.sig"
+    assets=""
+    for name in foblet-linux-amd64 SHA256SUMS SHA256SUMS.sig; do
+      skip=""
+      for left in "${without[@]}"; do [[ "$left" == "$name" ]] && skip=1; done
+      if [[ -n "$skip" ]]; then rm -f "$folder/files/$name"; continue; fi
+      assets+="${assets:+,}{\"name\":\"$name\",\"browser_download_url\":\"https://github.com/thanostourik/foblet/releases/download/$tag/$name\"}"
+    done
+    printf '{"tag_name":"%s","assets":[%s]}\n' "$tag" "$assets" > "$folder/latest.json" ;;
+  *) echo "release: unknown command $command; see the header of bin/release" >&2; exit 2 ;;
+esac

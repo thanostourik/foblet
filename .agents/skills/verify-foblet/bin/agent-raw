@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# agent-raw <box user> ext <name> | sign <base64 key blob> <flags>: speak the SSH agent protocol to /run/foblet/ssh.sock
+# from inside the feature's box, as that user (perl does the talking).
+#   agent-raw dev ext foo@example.com        prints "reply 5" (SSH_AGENT_FAILURE) when the agent refuses the extension
+#   agent-raw dev sign <blob> <flags>        sign request for the public key blob (base64, the second field of a public key
+#                                            line) with the agent's flags (0, 2 = rsa-sha2-256, 4 = rsa-sha2-512); prints
+#                                            "reply 14 <signature type>" or "reply 5" (failure)
+# When the agent closes the connection (a refused user), it prints "no reply" on stderr and exits 1.
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+user=${1:?usage: see the header of bin/agent-raw}
+exec "$VERIFY_SKILL/bin/box" "$user" perl - "${@:2}" <<'PERL'
+use strict; use warnings; use Socket; use MIME::Base64;
+my ($cmd, @args) = @ARGV;
+socket(my $s, PF_UNIX, SOCK_STREAM, 0) or die "socket: $!\n";
+connect($s, sockaddr_un("/run/foblet/ssh.sock")) or die "connect: $!\n";
+sub str { return pack("N", length($_[0])) . $_[0]; }
+my $m;
+if (($cmd // "") eq "ext") { $m = chr(27) . str($args[0]); }
+elsif (($cmd // "") eq "sign") { $m = chr(13) . str(decode_base64($args[0])) . str("verify-data") . pack("N", $args[1]); }
+else { die "usage: ext <name> | sign <blob> <flags>\n"; }
+syswrite($s, pack("N", length($m)) . $m);
+my $h = "";
+(sysread($s, $h, 4) // 0) == 4 or die "no reply: the agent closed the connection\n";
+my $n = unpack("N", $h);
+my $b = "";
+while (length($b) < $n) {
+  my $r = sysread($s, my $c, $n - length($b));
+  die "short reply\n" unless $r;
+  $b .= $c;
+}
+my $t = ord(substr($b, 0, 1));
+if ($t == 14) {
+  my $sig = substr($b, 5, unpack("N", substr($b, 1, 4)));
+  print "reply 14 " . substr($sig, 4, unpack("N", substr($sig, 0, 4))) . "\n";
+} else {
+  print "reply $t\n";
+}
+PERL

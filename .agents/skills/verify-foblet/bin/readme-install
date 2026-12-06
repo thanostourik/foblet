@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# readme-install <user> [<folder>]: run the README's Install block in the feature's box (BOX picks another box), as root,
+# in <folder> (default /root/download, made when missing). It downloads the release the GitHub stub holds for this box
+# (publish one first with `release publish`), checks it with openssl and sha256sum, checks its version, and runs
+# `install --user <user>`. Differences from the README: release-key.pem comes from the run's release key (put into the
+# folder) because raw.githubusercontent.com is not stubbed, and `sudo` is a shell function that runs the command as is
+# (the box has no sudo and the shell already is root). Prints what the block prints; exits non-zero when the block
+# ends with "foblet was not installed: see the lines above".
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+user=${1:?usage: readme-install <user> [<folder>]} folder=${2:-/root/download}
+box=$VERIFY_SKILL/bin/box
+keys=$("$VERIFY_SKILL/bin/release-key")
+"$box" root mkdir -p "$folder"
+"$box" put "$keys/public.pem" "$folder/release-key.pem"
+"$box" root bash -s "$folder" "$user" << 'BLOCK'
+folder=$1 user=$2
+sudo() { "$@"; }
+cd "$folder"
+arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+tag=$(curl -fsSL https://api.github.com/repos/thanostourik/foblet/releases/latest |
+  sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p')
+base=https://github.com/thanostourik/foblet/releases/download/$tag
+curl -fsSL --remote-name-all "$base/foblet-linux-$arch" "$base/SHA256SUMS" "$base/SHA256SUMS.sig" &&
+openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig &&
+  sha256sum --check --ignore-missing SHA256SUMS &&
+  chmod +x foblet-linux-$arch &&
+  test "$(./foblet-linux-$arch version)" = "$tag" &&
+  sudo ./foblet-linux-$arch install --user "$user" ||
+  { echo "foblet was not installed: see the lines above"; false; }
+BLOCK

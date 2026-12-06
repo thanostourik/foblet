@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# key-build <empty|broken|rsa> <output>: build foblet from a copy of this checkout's source (the run's test build) with another
+# internal/cli/release-key.pem: empty (no key), broken (a PEM block that is no key) or rsa (a key that is not Ed25519).
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+mode=${1:?usage: key-build <empty|broken|rsa> <output>} out=${2:?usage: key-build <empty|broken|rsa> <output>}
+root=$(cd "$VERIFY_SKILL/../../.." && pwd)
+out=$(realpath -m "$out")
+mkdir -p "$VERIFY_SKILL/.cache/build" "$(dirname "$out")"
+src=$(mktemp -d "$VERIFY_SKILL/.cache/build/src.XXXXXX")
+trap 'rm -rf "$src"' EXIT
+cp -r "$root/go.mod" "$root/go.sum" "$root/main.go" "$root/internal" "$src/"
+case $mode in
+  empty) : > "$src/internal/cli/release-key.pem" ;;
+  broken) printf -- '-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n' > "$src/internal/cli/release-key.pem" ;;
+  rsa) openssl genrsa 2048 2> /dev/null | openssl rsa -pubout > "$src/internal/cli/release-key.pem" 2> /dev/null ;;
+  *) echo "key-build: unknown mode $mode" >&2; exit 2 ;;
+esac
+(cd "$src" && CGO_ENABLED=0 go build -trimpath -o "$out.tmp.$$" .)
+mv "$out.tmp.$$" "$out"

@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# jira-entry <host> <user> <secret> [<front user>:<front password>]: a Jira at https://<host> on the stub that takes this
+# login (self-hosted for jira*.example.com, Cloud for <x>.atlassian.net, where <user> is the email and <secret> the API
+# token), and the store entry https://<host> holding the login. With a front login,
+# the Jira sits behind it, and the store also gets the entry https://<host>/auth-gate and a module file that names it.
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+host=${1:?usage: jira-entry <host> <user> <secret> [<front user>:<front password>]} user=${2:?} secret=${3:?} front=${4:-}
+bin=$VERIFY_SKILL/bin
+"$bin/stub" jira "$host" "$(jq -n -c --arg u "$user" --arg s "$secret" --arg f "$front" '{users: {($u): $s}, front: $f}')"
+printf '%s\n' "$secret" | "$bin/box" root foblet set "https://$host" --username "$user" --secret-file - > /dev/null
+[[ -n "$front" ]] || exit 0
+printf '%s\n' "${front#*:}" | "$bin/box" root foblet set "https://$host/auth-gate" --username "${front%%:*}" --secret-file - > /dev/null
+module=front-${host%%.*}
+printf '[front]\nhosts = ["%s"]\nlogin = "https://%s/auth-gate"\ntype = "basic"\n' "$host" "$host" | "$bin/box" root sh -c "cat > /root/$module.toml"
+"$bin/box" root foblet module add "/root/$module.toml"

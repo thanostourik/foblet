@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# image: print the tag of the run's box image, building it first when missing. The image is build cache shared by every
+# run and lane (labeled verify-foblet.cache); bin/cleanup.sh leaves it.
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+dir=$VERIFY_SKILL/tools/box
+tag=verify-foblet-box:$(sha256sum "$dir/Dockerfile" | cut -c 1-12)
+mkdir -p "$VERIFY_SKILL/.cache"
+exec 9> "$VERIFY_SKILL/.cache/image.lock"
+flock 9
+if ! docker image inspect "$tag" > /dev/null 2>&1; then
+  docker build -q --label verify-foblet.cache=1 -t "$tag" "$dir" >&2 || { echo "image: docker build of $dir failed" >&2; exit 1; }
+fi
+echo "$tag"

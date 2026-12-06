@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# passbolt: accounts and items in the run's real Passbolt 5.18 (https://passbolt.example.com inside the run's network).
+#   passbolt user <email> [user|admin]      register and set up an account; its key and passphrase are then
+#                                           $VERIFY_RUN_DIR/data/passbolt/<email>.key and .pass (copy them into a box with box put)
+#   passbolt create <email> '<item json>'   {"type":"v4|v5|auto","name","username","uri","password","description"}; prints the id
+#   passbolt create-raw <email> '<item json>'  v4 item whose secret is the "password" text as is (not JSON): foblet cannot
+#                                           read it; with "corrupt":true its secret cannot be decrypted either
+#   passbolt update <email> <id> '<item json>'
+#   passbolt delete <email> <id>
+#   passbolt list <email>                   the items the account can read, as JSON
+#   passbolt delete-user <email>            delete the account, as the admin
+# Name accounts verify-<feature>-<n>@example.com.
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+source "$VERIFY_SKILL/bin/env.sh"
+[[ -n "${VERIFY_STUB:-}" ]] || { echo "passbolt: no run environment; run bin/verify up" >&2; exit 2; }
+command=${1:?usage: see the header of bin/passbolt}
+shift
+case $command in
+  user)
+    email=${1:?usage: passbolt user <email> [user|admin]} role=${2:-user}
+    out=$(docker exec "$VERIFY_PASSBOLT" su -s /bin/bash -c "/usr/share/php/passbolt/bin/cake passbolt register_user -u '$email' -f Verify -l User -r '$role'" www-data 2>&1) ||
+      { echo "passbolt: register_user for $email failed: $out" >&2; exit 1; }
+    url=$(grep -o 'https://passbolt.example.com/setup/[^ ]*' <<< "$out" | head -n 1) || true
+    [[ -n "$url" ]] || { echo "passbolt: register_user for $email printed no setup address: $out" >&2; exit 1; }
+    docker exec "$VERIFY_STUB" /tools/pbadmin setup "$email" "$url"
+    echo "$email" ;;
+  create | create-raw | update | delete | list | delete-user)
+    docker exec "$VERIFY_STUB" /tools/pbadmin "$command" "$@" ;;
+  *)
+    echo "passbolt: unknown command $command; see the header of bin/passbolt" >&2
+    exit 2 ;;
+esac
