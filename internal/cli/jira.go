@@ -507,8 +507,6 @@ func (j *jiraRun) view(args []string) error {
 	})
 }
 
-// allComments fetches the comments again, page by page, when the issue holds fewer than Jira counts:
-// Jira Cloud puts only some of them in an issue.
 func (j *jiraRun) allComments(issue jira.Issue, sent json.RawMessage) ([]*jira.Comment, error) {
 	var embedded struct {
 		Comments []*jira.Comment `json:"comments"`
@@ -907,8 +905,6 @@ type uploaded struct {
 	Author   *jira.User   `json:"author"`
 }
 
-// textOrNumber takes a value Jira sends as text or, in Jira Cloud's answer to an upload, as a
-// number: the id, and the time in milliseconds.
 type textOrNumber string
 
 func (t *textOrNumber) UnmarshalJSON(data []byte) error {

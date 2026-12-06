@@ -86,8 +86,6 @@ type roundTripper func(*http.Request) (*http.Response, error)
 
 func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// keptBody keeps an error answer readable after go-jira has read it, so that one place can explain
-// every failure.
 type keptBody struct {
 	*bytes.Reader
 	data []byte
