@@ -74,33 +74,40 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 	if err != nil {
 		return nil, nil, err
 	}
-	secrets := []string{using.Secret}
+	sent := map[string]bool{}
+	secrets := func() []string {
+		values := []string{using.Secret}
+		for value := range sent {
+			values = append(values, value)
+		}
+		return append(values, j.sessionCookieValues()...)
+	}
 	// a program's own login attempt would count as a failed login of the real account, and its
 	// logout would end the session for every other program
 	if j.isOwnLogin(r) {
-		return nil, secrets, errOwnLogin
+		return nil, secrets(), errOwnLogin
 	}
 	var body []byte
 	replayable := true
 	if r.Body != nil {
 		if body, err = io.ReadAll(io.LimitReader(r.Body, replayLimit+1)); err != nil {
-			return nil, secrets, err
+			return nil, secrets(), err
 		}
 		replayable = len(body) <= replayLimit
 	}
 	generation, err := j.ensureSession(r.Context(), using, 0, send)
 	if err != nil {
-		return nil, secrets, err
+		return nil, secrets(), err
 	}
-	response, err := j.send(r, body, replayable, send)
+	response, err := j.send(r, body, replayable, send, sent)
 	if err != nil {
-		return nil, secrets, err
+		return nil, secrets(), err
 	}
 	if sessionEnded(response) {
 		renewed, err := j.ensureSession(r.Context(), using, generation, send)
 		if err != nil {
 			response.Body.Close()
-			return nil, secrets, err
+			return nil, secrets(), err
 		}
 		// a write that Jira took without a session is done, and must not be done twice
 		refused := response.StatusCode >= 400 && response.StatusCode < 500
@@ -109,13 +116,13 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 			io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 			response.Body.Close()
 			generation = renewed
-			if response, err = j.send(r, body, replayable, send); err != nil {
-				return nil, secrets, err
+			if response, err = j.send(r, body, replayable, send, sent); err != nil {
+				return nil, secrets(), err
 			}
 		}
 	}
 	j.keepCookies(response, generation)
-	return response, append(secrets, j.sessionCookieValues()...), nil
+	return response, secrets(), nil
 }
 
 func (j *jiraSession) isOwnLogin(r *http.Request) bool {
@@ -123,7 +130,13 @@ func (j *jiraSession) isOwnLogin(r *http.Request) bool {
 		return false
 	}
 	base, _ := url.Parse(j.address)
-	return slices.EqualFunc(PathSegments(r.URL.Path), PathSegments(base.Path+jiraSessionPath), strings.EqualFold)
+	segments, own := PathSegments(r.URL.Path), PathSegments(base.Path+jiraSessionPath)
+	if len(segments) != len(own) {
+		return false
+	}
+	// Jira also answers /rest/auth/latest/session, and any version number in that place
+	version := len(own) - 2
+	return slices.EqualFunc(segments[:version], own[:version], strings.EqualFold) && strings.EqualFold(segments[version+1], own[version+1])
 }
 
 func (j *jiraSession) ensureSession(ctx context.Context, using entry.Entry, ended int, send Send) (int, error) {
@@ -227,10 +240,13 @@ func sessionEnded(response *http.Response) bool {
 		strings.EqualFold(strings.TrimSpace(response.Header.Get("X-AUSERNAME")), "anonymous")
 }
 
-func (j *jiraSession) send(r *http.Request, body []byte, replayable bool, send Send) (*http.Response, error) {
+func (j *jiraSession) send(r *http.Request, body []byte, replayable bool, send Send, sent map[string]bool) (*http.Response, error) {
 	out := r.Clone(r.Context())
 	switch {
 	case r.Body == nil:
+	case replayable && len(body) == 0:
+		out.Body = http.NoBody
+		out.ContentLength = 0
 	case replayable:
 		out.Body = io.NopCloser(bytes.NewReader(body))
 		out.ContentLength = int64(len(body))
@@ -248,6 +264,9 @@ func (j *jiraSession) send(r *http.Request, body []byte, replayable bool, send S
 	pairs := make([]string, 0, len(j.session.cookies))
 	for name, value := range j.session.cookies {
 		pairs = append(pairs, name+"="+value)
+		if slices.Contains(j.session.fromLogin, name) {
+			sent[value] = true
+		}
 	}
 	j.mu.Unlock()
 	sort.Strings(pairs)
@@ -265,6 +284,9 @@ func (j *jiraSession) keepCookies(response *http.Response, sentWith int) {
 	for _, cookie := range response.Cookies() {
 		if cookie.MaxAge >= 0 && cookie.Value != "" {
 			j.session.cookies[cookie.Name] = cookie.Value
+			if cookie.HttpOnly && !slices.Contains(j.session.fromLogin, cookie.Name) {
+				j.session.fromLogin = append(j.session.fromLogin, cookie.Name)
+			}
 		}
 	}
 }

@@ -61,7 +61,7 @@ func jiraHTTPClient(address *url.URL) *http.Client {
 	return &http.Client{
 		Transport: transport,
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
-			if via[0].Method != http.MethodGet {
+			if via[0].Method != http.MethodGet || (via[0].Body != nil && via[0].Body != http.NoBody) {
 				return http.ErrUseLastResponse
 			}
 			if len(via) >= redirectLimit {

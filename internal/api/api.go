@@ -160,16 +160,17 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 	if _, _, err := s.lookup(r.Context(), address); err != nil {
 		return route{}, http.StatusBadGateway, err
 	}
-	to.login = s.loginFor(name, kind, entry.Normalize(address))
+	to.login = s.loginFor(name, kind, address)
 	return to, 0, nil
 }
 
 func (s *Server) loginFor(name string, kind forward.Kind, address string) forward.Login {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := madeKey{kind: name, address: address}
+	key := madeKey{kind: name, address: entry.Normalize(address)}
+	// the caller's spelling, as a service under a path may tell upper and lower case apart
 	if s.made[key] == nil {
-		s.made[key] = kind.New(address, s.lookup)
+		s.made[key] = kind.New(strings.TrimRight(address, "/"), s.lookup)
 	}
 	return s.made[key]
 }

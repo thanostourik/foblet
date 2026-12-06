@@ -39,14 +39,18 @@ const jiraUsage = `usage: foblet jira --url <jira address> [--json] <command>
   api <method> <path> [--data <json>]
                                     any other Jira call, such as: api GET /rest/api/2/myself
 
-A text or --data given as "-" is read from standard input. The <value> of --field is JSON, such as
+A --description, comment text or --data given as "-" is read from standard input. The <value> of --field is JSON, such as
 5, "text" or ["a","b"], and a value that is not JSON is taken as text.
 
 --json prints JSON instead of plain text. Self-hosted Jira logs in with a session, with the
 username and secret of the entry for --url. Jira Cloud (*.atlassian.net) takes the entry's username
 as the account's email and its secret as an API token.`
 
-var searchFields = []string{"summary", "status", "issuetype", "priority", "assignee", "updated"}
+var (
+	searchFields = []string{"summary", "status", "issuetype", "priority", "assignee", "updated"}
+	shownFields  = append([]string{"resolution", "reporter", "created", "labels", "components", "parent", "description",
+		"issuelinks", "subtasks", "attachment", "comment"}, searchFields...)
+)
 
 type jiraRun struct {
 	url    string
@@ -100,11 +104,11 @@ func fieldFlag(flags *flag.FlagSet, into map[string]any) {
 		if !ok || id == "" {
 			return fmt.Errorf("give a field as <id>=<value>, got %q", text)
 		}
-		var parsed any
-		if json.Unmarshal([]byte(value), &parsed) != nil {
-			parsed = value
+		if json.Valid([]byte(value)) {
+			into[id] = json.RawMessage(value)
+		} else {
+			into[id] = value
 		}
-		into[id] = parsed
 		return nil
 	})
 }
@@ -348,19 +352,19 @@ type commentOut struct {
 
 type issueOut struct {
 	issueLine
-	URL         string          `json:"url"`
-	Resolution  string          `json:"resolution,omitempty"`
-	Reporter    *userOut        `json:"reporter"`
-	Created     string          `json:"created,omitempty"`
-	Labels      []string        `json:"labels"`
-	Components  []string        `json:"components"`
-	Parent      string          `json:"parent,omitempty"`
-	Description string          `json:"description"`
-	Links       []linkOut       `json:"links"`
-	Subtasks    []issueLine     `json:"subtasks"`
-	Attachments []attachmentOut `json:"attachments"`
-	Comments    []commentOut    `json:"comments"`
-	Fields      map[string]any  `json:"fields"`
+	URL         string                     `json:"url"`
+	Resolution  string                     `json:"resolution,omitempty"`
+	Reporter    *userOut                   `json:"reporter"`
+	Created     string                     `json:"created,omitempty"`
+	Labels      []string                   `json:"labels"`
+	Components  []string                   `json:"components"`
+	Parent      string                     `json:"parent,omitempty"`
+	Description string                     `json:"description"`
+	Links       []linkOut                  `json:"links"`
+	Subtasks    []issueLine                `json:"subtasks"`
+	Attachments []attachmentOut            `json:"attachments"`
+	Comments    []commentOut               `json:"comments"`
+	Fields      map[string]json.RawMessage `json:"fields"`
 }
 
 func (j *jiraRun) view(args []string) error {
@@ -369,16 +373,26 @@ func (j *jiraRun) view(args []string) error {
 	if err != nil {
 		return err
 	}
-	issue, response, err := j.client.Issue.Get(positional[0], nil)
-	if err != nil {
-		return jiraFailure(response, err)
+	var raw json.RawMessage
+	if err := j.do(http.MethodGet, issuePath(positional[0]), nil, &raw); err != nil {
+		return err
+	}
+	var issue jira.Issue
+	var sent struct {
+		Fields map[string]json.RawMessage `json:"fields"`
+	}
+	if err := json.Unmarshal(raw, &issue); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, &sent); err != nil {
+		return err
 	}
 	fields := issue.Fields
 	if fields == nil {
 		fields = &jira.IssueFields{}
 	}
 	out := issueOut{
-		issueLine:   lineOf(*issue),
+		issueLine:   lineOf(issue),
 		URL:         j.browse(issue.Key),
 		Resolution:  named(fields.Resolution, func(r *jira.Resolution) string { return r.Name }),
 		Reporter:    userOf(fields.Reporter),
@@ -391,7 +405,7 @@ func (j *jiraRun) view(args []string) error {
 		Subtasks:    []issueLine{},
 		Attachments: []attachmentOut{},
 		Comments:    []commentOut{},
-		Fields:      map[string]any{},
+		Fields:      map[string]json.RawMessage{},
 	}
 	for _, component := range fields.Components {
 		out.Components = append(out.Components, component.Name)
@@ -420,8 +434,8 @@ func (j *jiraRun) view(args []string) error {
 				Created: whenText(comment.Created), Body: comment.Body})
 		}
 	}
-	for id, value := range fields.Unknowns {
-		if value != nil {
+	for id, value := range sent.Fields {
+		if !slices.Contains(shownFields, id) && string(value) != "null" {
 			out.Fields[id] = value
 		}
 	}
@@ -571,7 +585,7 @@ func (j *jiraRun) transition(args []string) error {
 		return err
 	}
 	key := positional[0]
-	transitions, response, err := j.client.Issue.GetTransitions(key)
+	transitions, response, err := j.client.Issue.GetTransitions(url.PathEscape(key))
 	if err != nil {
 		return jiraFailure(response, err)
 	}
@@ -691,7 +705,7 @@ func (j *jiraRun) download(args []string) error {
 		return err
 	}
 	key, wanted := positional[0], positional[1:]
-	issue, response, err := j.client.Issue.Get(key, &jira.GetQueryOptions{Fields: "attachment"})
+	issue, response, err := j.client.Issue.Get(url.PathEscape(key), &jira.GetQueryOptions{Fields: "attachment"})
 	if err != nil {
 		return jiraFailure(response, err)
 	}
@@ -703,11 +717,25 @@ func (j *jiraRun) download(args []string) error {
 	if len(wanted) > 0 {
 		chosen = nil
 		for _, name := range wanted {
-			index := slices.IndexFunc(all, func(a *jira.Attachment) bool { return a.ID == name || a.Filename == name })
-			if index < 0 {
-				return fmt.Errorf("%s has no attachment with the id or file name %q", key, name)
+			var matches []*jira.Attachment
+			for _, attachment := range all {
+				if attachment.ID == name || attachment.Filename == name {
+					matches = append(matches, attachment)
+				}
 			}
-			chosen = append(chosen, all[index])
+			switch {
+			case len(matches) == 0:
+				return fmt.Errorf("%s has no attachment with the id or file name %q", key, name)
+			case len(matches) > 1:
+				var ids []string
+				for _, attachment := range matches {
+					ids = append(ids, attachment.ID)
+				}
+				return fmt.Errorf("%s has %d attachments named %q: name one by its id (%s)", key, len(matches), name, strings.Join(ids, ", "))
+			}
+			if !slices.Contains(chosen, matches[0]) {
+				chosen = append(chosen, matches[0])
+			}
 		}
 	}
 	if len(chosen) == 0 {
@@ -789,7 +817,7 @@ func (j *jiraRun) upload(args []string) error {
 		if err != nil {
 			return err
 		}
-		added, response, err := j.client.Issue.PostAttachment(key, file, filepath.Base(path))
+		added, response, err := j.client.Issue.PostAttachment(url.PathEscape(key), file, filepath.Base(path))
 		file.Close()
 		if err != nil {
 			return jiraFailure(response, err)
