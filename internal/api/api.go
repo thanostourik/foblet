@@ -257,6 +257,10 @@ func relay(w http.ResponseWriter, response *http.Response) {
 	dropHopByHop(header)
 	// a session cookie can stand in for the login, so the caller does not get one
 	header.Del("Set-Cookie")
+	// without a Content-Type the server would guess one, and the answer would no longer be as sent
+	if _, typed := header["Content-Type"]; !typed {
+		header["Content-Type"] = nil
+	}
 	w.WriteHeader(response.StatusCode)
 	flusher := http.NewResponseController(w)
 	buffer := make([]byte, 32<<10)
