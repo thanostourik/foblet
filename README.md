@@ -36,7 +36,8 @@ foblet needs a Linux with systemd, on amd64 or arm64. `ssh` needs OpenSSH, and t
 git.
 
 Download the latest release into an empty folder and check it before you run it. The check needs
-`curl` and `openssl`:
+`curl` and OpenSSL 3.0 or newer (Ubuntu 22.04 and Linux Mint 21 on); with an older one, build foblet
+yourself as described below:
 
 ```sh
 mkdir foblet-download && cd foblet-download
@@ -44,14 +45,15 @@ arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 base=https://github.com/thanostourik/foblet/releases/latest/download
 curl -fsSL --remote-name-all "$base/foblet-linux-$arch" "$base/SHA256SUMS" "$base/SHA256SUMS.sig" \
   https://raw.githubusercontent.com/thanostourik/foblet/main/internal/cli/release-key.pem
-openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig
-sha256sum --check --ignore-missing SHA256SUMS
-chmod +x foblet-linux-$arch
+openssl pkeyutl -verify -pubin -inkey release-key.pem -rawin -in SHA256SUMS -sigfile SHA256SUMS.sig &&
+  sha256sum --check --ignore-missing SHA256SUMS &&
+  chmod +x foblet-linux-$arch
 ```
 
 `openssl` must print `Signature Verified Successfully` and `sha256sum` must print
-`foblet-linux-amd64: OK` (or `arm64`). If either says anything else, delete the folder and do not run
-the file. `release-key.pem` is the public key that every release is signed with.
+`foblet-linux-amd64: OK` (or `arm64`), and the program is only made runnable when both do. If
+either says anything else, delete the folder and do not run the file. `release-key.pem` is the
+public key that every release is signed with.
 
 Install it, naming the user who may use the credentials:
 
@@ -395,7 +397,9 @@ your own computer, not on a machine where agents work:
    `https://github.com/thanostourik/foblet/settings/environments`, click **New environment**, name
    it `release`, click **Configure environment**. On that page:
    - **Required reviewers:** tick it, type `thanostourik`, pick it, leave **Prevent self-review**
-     unticked, click **Save protection rules**. Every release then waits for your approval.
+     unticked, click **Save protection rules**. Every release then waits for an approval from your
+     account. An agent that uses your GitHub login could approve too, but no workflow can get the
+     key without that approval.
    - **Deployment branches and tags:** pick **Selected branches and tags**, click **Add deployment
      branch or tag rule**, pick **Ref type: Tag**, type `v*`, click **Add rule**. Only a version
      tag can use the key.
@@ -432,7 +436,8 @@ is the latest.
    key they have and install it, and from then on they check with the new one.
 3. Put the new private key into `RELEASE_SIGNING_KEY` and Passbolt, and tag the next release soon:
    until then, a first install fails its check, because the README takes the new public key from
-   `main`.
+   `main`. A machine that was not updated while step 2's release was the latest refuses the later
+   ones: run the first install steps above on it once more.
 
 The signature protects against a release file that was replaced on GitHub and a download that was
 changed on the way. It does not protect against someone who controls the GitHub account and can

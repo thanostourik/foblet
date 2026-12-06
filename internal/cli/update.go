@@ -59,6 +59,9 @@ func update(args []string) error {
 	if err != nil {
 		return err
 	}
+	if self, err := os.Executable(); err != nil || self != binaryPath {
+		return fmt.Errorf("run the installed foblet: sudo %s update", binaryPath)
+	}
 	latest, err := latestRelease()
 	if err != nil {
 		return err
@@ -118,7 +121,7 @@ func update(args []string) error {
 		return refuse("%s says it is version %q", name, strings.TrimSpace(string(said)))
 	}
 	if err := run(file.Name(), "install"); err != nil {
-		return err
+		return fmt.Errorf("%w. Once it is fixed, run \"sudo systemctl restart foblet\"", err)
 	}
 	fmt.Printf("foblet updated from %s to %s\n", version, latest.Tag)
 	return nil
