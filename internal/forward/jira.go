@@ -46,7 +46,7 @@ func JiraCloud(address string) bool {
 var (
 	errOwnLogin  = errors.New("this login keeps its own Jira session, and does not forward a login or logout")
 	errResend    = errors.New("Jira had ended the session, and foblet logged in again, but it keeps no body over 16 MiB to send twice: send the request again")
-	errNoSession = errors.New("the Jira session ended while this request waited, and logging in again failed: send the request again")
+	errNoSession = errors.New("the Jira session ended, or its entry changed, while this request waited: send the request again")
 	errAnonymous = errors.New("Jira answered as if nobody were logged in, though foblet had just logged in: it did not take the session")
 )
 
@@ -105,7 +105,7 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 	if _, err := j.ensureSession(r.Context(), using, 0, send); err != nil {
 		return nil, secrets(), err
 	}
-	response, generation, err := j.send(r, body, replayable, send, sent)
+	response, generation, err := j.send(r, using, body, replayable, send, sent)
 	if err != nil {
 		return nil, secrets(), err
 	}
@@ -126,7 +126,7 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 		if renewed != generation {
 			io.Copy(io.Discard, io.LimitReader(response.Body, 1<<20))
 			response.Body.Close()
-			if response, generation, err = j.send(r, body, replayable, send, sent); err != nil {
+			if response, generation, err = j.send(r, using, body, replayable, send, sent); err != nil {
 				return nil, secrets(), err
 			}
 		}
@@ -269,7 +269,7 @@ func sessionEnded(response *http.Response) bool {
 		strings.EqualFold(strings.TrimSpace(response.Header.Get("X-AUSERNAME")), "anonymous")
 }
 
-func (j *jiraSession) send(r *http.Request, body []byte, replayable bool, send Send, sent map[string]bool) (*http.Response, int, error) {
+func (j *jiraSession) send(r *http.Request, using entry.Entry, body []byte, replayable bool, send Send, sent map[string]bool) (*http.Response, int, error) {
 	out := r.Clone(r.Context())
 	switch {
 	case r.Body == nil:
@@ -290,7 +290,7 @@ func (j *jiraSession) send(r *http.Request, body []byte, replayable bool, send S
 		out.Header.Set("X-Atlassian-Token", "no-check")
 	}
 	j.mu.Lock()
-	if len(j.session.cookies) == 0 {
+	if len(j.session.cookies) == 0 || j.session.madeWith != using {
 		j.mu.Unlock()
 		return nil, 0, errNoSession
 	}

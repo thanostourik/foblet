@@ -872,21 +872,30 @@ func (j *jiraRun) upload(args []string) error {
 	}
 	key := positional[0]
 	var done []attachmentOut
+	var failed error
 	for _, path := range positional[1:] {
 		added, err := j.attach(key, path)
 		if err != nil {
-			return err
+			failed = err
+			break
 		}
 		for _, attachment := range added {
 			done = append(done, attachmentOut{ID: string(attachment.ID), Filename: attachment.Filename, Size: attachment.Size,
 				MimeType: attachment.MimeType, Created: attachment.Created.when(), Author: userOf(attachment.Author)})
 		}
 	}
-	return j.print(done, func(w *tabwriter.Writer) {
+	if len(done) == 0 {
+		return failed
+	}
+	// the files Jira already took are shown before the error, so a second try leaves them out
+	if err := j.print(done, func(w *tabwriter.Writer) {
 		for _, attachment := range done {
 			fmt.Fprintf(w, "uploaded %s to %s as attachment %s (%d bytes)\n", attachment.Filename, key, attachment.ID, attachment.Size)
 		}
-	})
+	}); err != nil {
+		return err
+	}
+	return failed
 }
 
 type uploaded struct {
