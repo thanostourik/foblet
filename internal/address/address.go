@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/netip"
 	"net/url"
 	"slices"
@@ -41,7 +40,7 @@ type Address struct {
 	allowedUID int
 	user       string
 
-	transport http.RoundTripper
+	send      forward.Send
 	login     forward.Login
 	server    *http.Server
 	listenMu  sync.Mutex
@@ -50,32 +49,16 @@ type Address struct {
 }
 
 type uidKey struct{}
-type localKey struct{}
 
 func New(name string, cfg config.Address, user string, allowedUID int, lookup entry.Lookup) *Address {
 	upstream, _ := url.Parse(cfg.Upstream)
 	a := &Address{name: name, config: cfg, upstream: upstream, lookup: lookup, allowedUID: allowedUID, user: user, listening: map[string]bool{},
-		transport: http.DefaultTransport.(*http.Transport).Clone()}
+		send: forward.Sender()}
 	kind := forward.Basic
 	if cfg.Login == "bearer" {
 		kind = forward.Bearer
 	}
 	a.login = kind.New(cfg.LoginKey(), lookup)
-	proxy := &httputil.ReverseProxy{
-		Rewrite: func(r *httputil.ProxyRequest) {
-			r.SetURL(a.upstream)
-			r.Out.Header.Del("Authorization")
-			r.Out.Header.Del("Cookie")
-			// plain answers, so that the login can be blanked out of them
-			r.Out.Header.Set("Accept-Encoding", "identity")
-		},
-		Transport:      roundTripper(a.addLogin),
-		FlushInterval:  -1,
-		ModifyResponse: a.hideUpstream,
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			http.Error(w, "foblet: "+err.Error(), http.StatusBadGateway)
-		},
-	}
 	a.server = &http.Server{
 		ReadHeaderTimeout: 30 * time.Second,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
@@ -106,6 +89,9 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 			case r.URL.Host != "" || r.URL.Opaque != "":
 				http.Error(w, "foblet: a local address is not a proxy: send the path only", http.StatusBadRequest)
 				return
+			case !strings.HasPrefix(r.URL.Path, "/"):
+				http.Error(w, fmt.Sprintf("foblet: a local address forwards paths that start with /, got %q", r.URL.Path), http.StatusBadRequest)
+				return
 			case !isLocalName(r.Host):
 				http.Error(w, "foblet: a local address is for programs, not for pages in a browser", http.StatusForbidden)
 				return
@@ -115,7 +101,18 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 				http.Error(w, "foblet: a path with \"..\" is not forwarded", http.StatusBadRequest)
 				return
 			}
-			proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), localKey{}, "http://"+r.Host)))
+			if len(r.Header.Values("Upgrade")) > 0 {
+				http.Error(w, "foblet: a protocol upgrade is not forwarded", http.StatusBadRequest)
+				return
+			}
+			forward.Forward(w, r, a.target(r), func(out *http.Request) (*http.Response, error) {
+				response, err := forward.Exchange(out, a.login, a.send)
+				if err != nil {
+					return nil, err
+				}
+				a.hideUpstream(response, "http://"+r.Host)
+				return response, nil
+			})
 		}),
 	}
 	return a
@@ -133,10 +130,6 @@ func isLocalName(hostPort string) bool {
 	ip, err := netip.ParseAddr(strings.Trim(host, "[]"))
 	return err == nil && ip.IsLoopback()
 }
-
-type roundTripper func(*http.Request) (*http.Response, error)
-
-func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func (a *Address) Start() {
 	a.listenMu.Lock()
@@ -163,33 +156,20 @@ func (a *Address) Stop() {
 	a.server.Close()
 }
 
-func (a *Address) addLogin(r *http.Request) (*http.Response, error) {
-	response, secrets, err := a.login.RoundTrip(r, a.send)
-	if err != nil {
-		return nil, forward.HideInError(err, secrets...)
-	}
-	forward.HideSecrets(response, secrets...)
-	return response, nil
+func (a *Address) target(r *http.Request) *url.URL {
+	escaped := a.basePath() + r.URL.EscapedPath()
+	// both halves are escaped paths of parsed URLs, so unescaping them cannot fail
+	path, _ := url.PathUnescape(escaped)
+	return &url.URL{Scheme: a.upstream.Scheme, Host: a.upstream.Host, Path: path, RawPath: escaped,
+		RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}
 }
 
-func (a *Address) send(r *http.Request) (*http.Response, error) {
-	response, err := a.transport.RoundTrip(r)
-	if err != nil {
-		return nil, fmt.Errorf("could not reach %s: %w", a.upstream.Host, err)
-	}
-	return response, nil
-}
-
-func (a *Address) hideUpstream(response *http.Response) error {
-	// a session cookie can stand in for the login, so the caller does not get one
-	response.Header.Del("Set-Cookie")
+func (a *Address) hideUpstream(response *http.Response, local string) {
 	// the caller talks http to this address, and must not be told to go to the service instead
 	response.Header.Del("Strict-Transport-Security")
-	local, _ := response.Request.Context().Value(localKey{}).(string)
 	if location := response.Header.Get("Location"); location != "" {
 		response.Header.Set("Location", a.localLocation(location, local))
 	}
-	return nil
 }
 
 func (a *Address) localLocation(location, local string) string {

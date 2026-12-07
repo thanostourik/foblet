@@ -186,7 +186,12 @@ func remoteIP(r *http.Request) string {
 
 func (s *stub) serve(w http.ResponseWriter, r *http.Request) {
 	host := hostOf(r)
-	body, _ := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+	// unread=<code> answers that status at once, without reading the body, as a server refusing an upload does
+	refusal, refuseErr := strconv.Atoi(r.URL.Query().Get("unread"))
+	var body []byte
+	if refuseErr != nil {
+		body, _ = io.ReadAll(io.LimitReader(r.Body, 32<<20))
+	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	shown := string(body)
 	if len(shown) > 4096 {
@@ -196,6 +201,18 @@ func (s *stub) serve(w http.ResponseWriter, r *http.Request) {
 	s.requests[host] = append(s.requests[host], seen{Time: time.Now().UTC().Format(time.RFC3339Nano), From: remoteIP(r),
 		Method: r.Method, Path: r.URL.RequestURI(), Headers: r.Header.Clone(), Body: shown})
 	s.mu.Unlock()
+	if refuseErr == nil {
+		// Go's HTTP/1.1 server holds such an answer back until the body arrives, so write it on the connection itself
+		if hijacker, can := w.(http.Hijacker); can {
+			if conn, _, err := hijacker.Hijack(); err == nil {
+				fmt.Fprintf(conn, "HTTP/1.1 %d %s\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", refusal, http.StatusText(refusal))
+				conn.Close()
+				return
+			}
+		}
+		w.WriteHeader(refusal)
+		return
+	}
 	switch {
 	case host == githubAPI || host == "github.com":
 		s.github(w, r, host)
@@ -212,6 +229,16 @@ func (s *stub) serve(w http.ResponseWriter, r *http.Request) {
 
 func echo(w http.ResponseWriter, r *http.Request, body []byte) {
 	q := r.URL.Query()
+	// early=<Name>:<value> (repeatable) sends a 103 Early Hints answer with these headers before the real one
+	if early := q["early"]; len(early) > 0 {
+		for _, header := range early {
+			if name, value, ok := strings.Cut(header, ":"); ok {
+				w.Header().Add(strings.TrimSpace(name), strings.TrimSpace(value))
+			}
+		}
+		w.WriteHeader(http.StatusEarlyHints)
+		clear(w.Header())
+	}
 	for _, header := range q["header"] {
 		if name, value, ok := strings.Cut(header, ":"); ok {
 			w.Header().Add(strings.TrimSpace(name), strings.TrimSpace(value))
@@ -247,8 +274,9 @@ func echo(w http.ResponseWriter, r *http.Request, body []byte) {
 		panic(http.ErrAbortHandler)
 	}
 	// garbage=<text> answers with a line that is not HTTP; trailerjunk=<text> answers 200 "hello" whose chunked body ends
-	// in a broken trailer line holding <text>. Both need HTTP/1.1 (an h1- host); the client's error quotes <text>.
-	for _, raw := range []string{"garbage", "trailerjunk"} {
+	// in a broken trailer line holding <text>; upgrade=<text> switches to the protocol the request's Upgrade names
+	// (websocket when none) and sends <text> on the switched connection. All need HTTP/1.1 (an h1- host).
+	for _, raw := range []string{"garbage", "trailerjunk", "upgrade"} {
 		text, ok := q[raw]
 		hijacker, can := w.(http.Hijacker)
 		if !ok || !can {
@@ -258,9 +286,16 @@ func echo(w http.ResponseWriter, r *http.Request, body []byte) {
 		if err != nil {
 			continue
 		}
-		if raw == "garbage" {
+		switch raw {
+		case "garbage":
 			io.WriteString(conn, text[0]+"\r\n\r\n")
-		} else {
+		case "upgrade":
+			protocol := r.Header.Get("Upgrade")
+			if protocol == "" {
+				protocol = "websocket"
+			}
+			io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: "+protocol+"\r\nConnection: Upgrade\r\n\r\n"+text[0])
+		default:
 			io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nBad Line "+text[0]+"\r\n\r\n")
 		}
 		conn.Close()
@@ -272,6 +307,11 @@ func echo(w http.ResponseWriter, r *http.Request, body []byte) {
 			w.Header()["Content-Type"] = nil
 		}
 		w.WriteHeader(status)
+		// wait=<ms> sends the headers at once and the body only after that many milliseconds
+		if ms, err := strconv.Atoi(q.Get("wait")); err == nil && ms > 0 {
+			w.(http.Flusher).Flush()
+			time.Sleep(time.Duration(ms) * time.Millisecond)
+		}
 		// split=<n> sends the first n bytes, then the rest 300 ms later, as two separate writes
 		if n, err := strconv.Atoi(q.Get("split")); err == nil && n > 0 && n < len(text[0]) {
 			io.WriteString(w, text[0][:n])

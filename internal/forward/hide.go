@@ -36,8 +36,7 @@ func (h hiddenError) Unwrap() error { return h.err }
 
 func HideSecrets(response *http.Response, secrets ...string) {
 	hidden := hidden(secrets)
-	// a 101 answer's body is the connection itself, which the proxy needs as it is
-	if len(hidden) == 0 || response.StatusCode == http.StatusSwitchingProtocols {
+	if len(hidden) == 0 {
 		return
 	}
 	for _, values := range response.Header {

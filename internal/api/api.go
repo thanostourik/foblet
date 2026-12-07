@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net"
 	"net/http"
@@ -33,9 +32,6 @@ var logins = map[string]forward.Kind{
 	"jira":   forward.Jira,
 }
 
-var hopByHop = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
-	"Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
-
 type Settings struct {
 	User    string
 	UID     int
@@ -43,9 +39,9 @@ type Settings struct {
 }
 
 type Server struct {
-	lookup    entry.Lookup
-	settings  func() Settings
-	transport http.RoundTripper
+	lookup   entry.Lookup
+	settings func() Settings
+	send     forward.Send
 
 	mu   sync.Mutex
 	made map[madeKey]forward.Login
@@ -65,7 +61,7 @@ type uidKey struct{}
 
 func New(lookup entry.Lookup, settings func() Settings) *Server {
 	return &Server{lookup: lookup, settings: settings, made: map[madeKey]forward.Login{},
-		transport: http.DefaultTransport.(*http.Transport).Clone()}
+		send: forward.Sender()}
 }
 
 func (s *Server) HTTPServer() *http.Server {
@@ -95,13 +91,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, status, err)
 		return
 	}
-	response, err := s.send(r, to)
-	if err != nil {
-		fail(w, http.StatusBadGateway, err)
-		return
-	}
-	defer response.Body.Close()
-	relay(w, response)
+	forward.Forward(w, r, to.target, func(out *http.Request) (*http.Response, error) { return s.exchange(out, to) })
 }
 
 func fail(w http.ResponseWriter, status int, err error) {
@@ -179,115 +169,24 @@ func (s *Server) loginFor(name string, kind forward.Kind, base *url.URL) forward
 	return s.made[key]
 }
 
-func (s *Server) send(r *http.Request, to route) (*http.Response, error) {
-	out := (&http.Request{Method: r.Method, URL: to.target, Header: outgoingHeader(r.Header),
-		Body: r.Body, ContentLength: r.ContentLength}).WithContext(r.Context())
-	var secrets []string
-	send := s.roundTrip
-	if to.front != nil {
-		front, _, err := s.lookup(r.Context(), to.front.Front.Login)
-		if err != nil {
-			return nil, fmt.Errorf("the front login of the module %q: %w", to.front.Name, err)
-		}
-		frontSecrets := []string{front.Secret, forward.BasicValue(front.Username, front.Secret)}
-		secrets = append(secrets, frontSecrets...)
-		send = func(r *http.Request) (*http.Response, error) {
-			withFront := r.Clone(r.Context())
-			withFront.SetBasicAuth(front.Username, front.Secret)
-			response, err := s.roundTrip(withFront)
-			// a login may keep this error after the front login's entry has changed
-			if err != nil {
-				return nil, forward.HideInError(err, frontSecrets...)
-			}
-			return response, nil
-		}
+func (s *Server) exchange(out *http.Request, to route) (*http.Response, error) {
+	if to.front == nil {
+		return forward.Exchange(out, to.login, s.send)
 	}
-	var response *http.Response
-	var err error
-	if to.login == nil {
-		response, err = send(out)
-	} else {
-		var own []string
-		response, own, err = to.login.RoundTrip(out, send)
-		secrets = append(secrets, own...)
-	}
+	front, _, err := s.lookup(out.Context(), to.front.Front.Login)
 	if err != nil {
-		return nil, forward.HideInError(err, secrets...)
+		return nil, fmt.Errorf("the front login of the module %q: %w", to.front.Name, err)
 	}
-	// a switched protocol would hand the caller the connection itself, where nothing blanks the login
-	if response.StatusCode == http.StatusSwitchingProtocols {
-		response.Body.Close()
-		return nil, errors.New("the service switched protocols, which is not forwarded")
-	}
-	forward.HideSecrets(response, secrets...)
-	return response, nil
-}
-
-func (s *Server) roundTrip(r *http.Request) (*http.Response, error) {
-	response, err := s.transport.RoundTrip(r)
-	if err != nil {
-		return nil, fmt.Errorf("could not reach %s: %w", r.URL.Host, err)
-	}
-	return response, nil
-}
-
-func outgoingHeader(in http.Header) http.Header {
-	out := in.Clone()
-	dropHopByHop(out)
-	for name := range out {
-		if strings.HasPrefix(name, "Foblet-") {
-			delete(out, name)
-		}
-	}
-	out.Del("Authorization")
-	out.Del("Cookie")
-	// plain answers, so that the login can be blanked out of them
-	out.Set("Accept-Encoding", "identity")
-	return out
-}
-
-func dropHopByHop(header http.Header) {
-	for _, field := range header.Values("Connection") {
-		for _, name := range strings.Split(field, ",") {
-			header.Del(strings.TrimSpace(name))
-		}
-	}
-	for _, name := range hopByHop {
-		header.Del(name)
-	}
-}
-
-// relay passes the answer on as it arrives. Its trailers are not passed on: they come after the
-// body, where nothing blanks the login out of them.
-func relay(w http.ResponseWriter, response *http.Response) {
-	header := w.Header()
-	for name, values := range response.Header {
-		header[name] = values
-	}
-	dropHopByHop(header)
-	// a session cookie can stand in for the login, so the caller does not get one
-	header.Del("Set-Cookie")
-	// without a Content-Type the server would guess one, and the answer would no longer be as sent
-	if _, typed := header["Content-Type"]; !typed {
-		header["Content-Type"] = nil
-	}
-	w.WriteHeader(response.StatusCode)
-	flusher := http.NewResponseController(w)
-	buffer := make([]byte, 32<<10)
-	for {
-		n, err := response.Body.Read(buffer)
-		if n > 0 {
-			if _, err := w.Write(buffer[:n]); err != nil {
-				return
-			}
-			flusher.Flush()
-		}
-		if errors.Is(err, io.EOF) {
-			return
-		}
+	frontSecrets := []string{front.Secret, forward.BasicValue(front.Username, front.Secret)}
+	send := func(r *http.Request) (*http.Response, error) {
+		withFront := r.Clone(r.Context())
+		withFront.SetBasicAuth(front.Username, front.Secret)
+		response, err := s.send(withFront)
+		// a login may keep this error after the front login's entry has changed
 		if err != nil {
-			// the status is already sent: an answer cut short must not look complete to the caller
-			panic(http.ErrAbortHandler)
+			return nil, forward.HideInError(err, frontSecrets...)
 		}
+		return response, nil
 	}
+	return forward.Exchange(out, to.login, send, frontSecrets...)
 }

@@ -1,7 +1,7 @@
-# Read an answer through a local address: no cookie or HSTS, Location pointing at the local address, and the login blanked out wherever it comes back.
-# touches: internal/address/address.go internal/forward/hide.go
+# Read an answer through a local address: no cookie, HSTS, trailers, 1xx answers or switched protocols, Location pointing at the local address, and the login blanked out wherever it comes back.
+# touches: internal/address/address.go internal/forward/hide.go internal/forward/relay.go
 # covers: local address request
-# expects: the service's Set-Cookie is not passed back (internal/address/address.go: hideUpstream) -> Drop Set-Cookie and HSTS
+# expects: the service's Set-Cookie is not passed back (internal/forward/relay.go: relay) -> Drop Set-Cookie and HSTS
 # expects: the service's Strict-Transport-Security is not passed back (internal/address/address.go: hideUpstream) -> Drop Set-Cookie and HSTS
 # expects: a Location at the upstream is rewritten to the local address, keeping its path, query and fragment (internal/address/address.go: hideUpstream, localLocation) -> Rewrite Location
 # expects: a Location with an escaped path keeps it escaped (internal/address/address.go: localLocation) -> Rewrite Location
@@ -13,15 +13,21 @@
 # expects: the login is blanked out of the answer's headers (internal/forward/hide.go: HideSecrets) -> Hide login
 # expects: the login is blanked out of the answer's body, every time it occurs, with x characters of the same length (internal/forward/hide.go: HideSecrets, blank) -> Hide login
 # expects: the Basic value of the login is blanked out of what the service sends back (internal/forward/hide.go: BasicValue, HideSecrets) -> Hide login
+# expects: a request that asks for a protocol upgrade is refused with 400, and nothing is sent (internal/address/address.go: New) -> Refuse upgrade
+# expects: a service that switches protocols is answered 502, never handing over the connection (internal/forward/relay.go: Exchange) -> Refuse 101
+# expects: the trailers of the service's answer are not passed back (internal/forward/relay.go: relay) -> Drop trailers and 1xx
+# expects: the 1xx answers the service sends before its answer, and their headers, are not passed back (internal/forward/relay.go: relay) -> Drop trailers and 1xx
+# expects: the answer's status and headers reach the caller as soon as they arrive, before a slow body (internal/forward/relay.go: relay) -> Headers before a slow body
+# expects: an upload with Expect: 100-continue that the service refuses before reading it is answered with the refusal, and the caller is never told to send the body (internal/forward/relay.go: outgoing) -> Refused upload
 # expects: a login split over two reads of the answer is still blanked out (internal/forward/hide.go: Read, ready) -> Hide split login
 # expects: an answer's end that only looks like the start of the login is passed on at the end of the answer (internal/forward/hide.go: Read, ready) -> Keep a login-like end
 # expects: a login of fewer than 8 characters is not blanked out (internal/forward/hide.go: hidden; README.md:   **A login is only blanked out of an answer when it comes back exactly as it was sent,** and only if the secret has 8 characters or more. A service that sends it back in another form, for example inside a longer encoded text, gives it away.) -> Short login
 # expects: a login that comes back in another form, inside a longer encoded text, is not blanked out (README.md:   **A login is only blanked out of an answer when it comes back exactly as it was sent,** and only if the secret has 8 characters or more. A service that sends it back in another form, for example inside a longer encoded text, gives it away.) -> Another form
 # expects: Git LFS gets the login blanked out of the answer, so the download that follows is refused (README.md:   **Git LFS does not work through a `git = true` address.** The git server answers an LFS request with the login, for the program to use at the server's real address. foblet blanks it out, so the download that follows is refused.) -> Git LFS
 # expects: the login is blanked out of an error that quotes it (internal/forward/hide.go: HideInError, Error) -> Hide login in error
-# expects: the login is blanked out of an error of reading the answer, such as a broken trailer line (internal/forward/hide.go: Read) -> Hide login in read error
-# expects: closing the answer closes the service's answer (internal/forward/hide.go: Close) -> not driven: the body of the answer is closed by the proxy after each answer, and no caller or log shows the difference
-# expects: a hidden error still holds the error it wraps (internal/forward/hide.go: Unwrap) -> not driven: only an errors.Is or errors.As of the proxy reads it, and no answer or log shows the difference
+# expects: the login is blanked out of an error of reading the answer, such as a broken trailer line, which foblet logs (internal/forward/hide.go: Read, internal/forward/relay.go: relay) -> Hide login in read error
+# expects: closing the answer closes the service's answer (internal/forward/hide.go: Close) -> not driven: the local address closes the body of the answer after each answer, and no caller or log shows the difference
+# expects: a hidden error still holds the error it wraps (internal/forward/hide.go: Unwrap) -> not driven: only an errors.Is or errors.As reads it, and no answer or log shows the difference
 
 h=verify-forward-address-answer.example.com
 h1=h1-verify-forward-address-answer.example.com
@@ -115,6 +121,47 @@ test "$(header_line hide X-Echo)" = "X-Echo: $(x ${#secret})"
 test "$(header_line hide X-Basic)" = "X-Basic: $(x ${#b64})"
 grep -q "^Content-Length: $((10 + 2 * ${#secret}))" "$EVIDENCE/hide.txt"
 if grep -q -e "$secret" -e "$b64" "$EVIDENCE/hide.txt"; then exit 1; fi
+
+step "Refuse upgrade" "A request asking to switch to websocket is refused with 400 before it is sent, so what the service would send on the switched connection never arrives."
+before=$(stub requests "$h1" | jq length)
+box dev bash -c 'exec 3<> /dev/tcp/127.0.0.1/7413
+printf "GET /upgrade?upgrade=leak-%s HTTP/1.1\r\nHost: 127.0.0.1:7413\r\nConnection: Upgrade, close\r\nUpgrade: websocket\r\n\r\n" "$1" >&3
+timeout 10 cat <&3' _ "$secret" > "$EVIDENCE/upgrade.txt"
+head -n 1 "$EVIDENCE/upgrade.txt" | grep -q ' 400 '
+grep -q 'foblet: a protocol upgrade is not forwarded' "$EVIDENCE/upgrade.txt"
+if grep -q "$secret" "$EVIDENCE/upgrade.txt"; then exit 1; fi
+test "$(stub requests "$h1" | jq length)" = "$before"
+
+step "Refuse 101" "A service that answers 101 to a request that asked for no upgrade is answered 502, never handing over the connection."
+get switch 7413 /switch --data-urlencode "upgrade=leak-$secret"
+status_is switch 502
+grep -q 'foblet: the service switched protocols, which is not forwarded' "$EVIDENCE/switch.txt"
+if grep -q "$secret" "$EVIDENCE/switch.txt"; then exit 1; fi
+
+step "Drop trailers and 1xx" "A 103 answer and a trailer that carry the login, sent around the service's answer, do not reach the caller; the answer itself does."
+extras=(--data-urlencode "early=X-Early:$secret" --data-urlencode "trailer=X-Trail:$secret" --data-urlencode 'body=extras')
+box dev curl -s -i -G --max-time 10 "${extras[@]}" "https://$h1/extras" > "$EVIDENCE/extras-direct.txt"
+head -n 1 "$EVIDENCE/extras-direct.txt" | grep -q ' 103 '
+grep -q "X-Early: $secret" "$EVIDENCE/extras-direct.txt"
+grep -q "X-Trail: $secret" "$EVIDENCE/extras-direct.txt"
+get extras 7413 /extras "${extras[@]}"
+status_is extras 200
+test "$(body extras)" = extras
+if grep -q -e '^HTTP/[0-9.]* 1' -e 'X-Early' -e 'X-Trail' -e "$secret" "$EVIDENCE/extras.txt"; then exit 1; fi
+
+step "Headers before a slow body" "An answer whose body the service sends 4 s after its headers shows its status to the caller at once, then the whole body."
+get slow 7413 /slow --data-urlencode 'body=slow-body' --data-urlencode 'wait=4000' -w '\n%{time_starttransfer} %{time_total}'
+read -r first total <<< "$(tail -n 1 "$EVIDENCE/slow.txt")"
+status_is slow 200
+grep -q '^slow-body' "$EVIDENCE/slow.txt"
+awk -v first="$first" -v total="$total" 'BEGIN { exit !(total - first >= 3) }'
+
+step "Refused upload" "A 1 MiB upload with Expect: 100-continue that the service answers 401 without reading it gets the 401, and no 100 Continue."
+box dev sh -c 'head -c 1048576 /dev/zero > /tmp/verify-answer-upload.bin'
+box dev curl -s -i --max-time 15 --expect100-timeout 10 -H 'Expect: 100-continue' --data-binary @/tmp/verify-answer-upload.bin "http://127.0.0.1:7413/upload?unread=401" > "$EVIDENCE/refused-upload.txt"
+head -n 1 "$EVIDENCE/refused-upload.txt" | grep -q ' 401 '
+if grep -q '100 Continue' "$EVIDENCE/refused-upload.txt"; then exit 1; fi
+stub requests "$h1" | jq -e 'any(.[]; .path == "/upload?unread=401")' > /dev/null
 
 step "Hide split login" "A service that sends the login in two writes, split inside it, still has it blanked out."
 get split 7412 /split --data-urlencode "body=AAAA$secret""BBBB" --data-urlencode 'split=9'

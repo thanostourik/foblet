@@ -1,24 +1,25 @@
 # Send requests through the service socket, api.sock: foblet sends them on over HTTPS with the login added, and passes the answer back without secrets.
-# touches: internal/api/api.go internal/forward/hide.go
+# touches: internal/api/api.go internal/forward/hide.go internal/forward/relay.go
 # covers: api.sock request
-# expects: a request over api.sock goes on over HTTPS to the service named by the Host header, with its method, path, query and body, and the answer comes back (README.md: ## Using it; internal/api/api.go: send, roundTrip) -> Send on
-# expects: the caller's Authorization and Cookie headers are dropped and the login's Authorization is added (internal/api/api.go: outgoingHeader) -> Strip request headers
-# expects: every Foblet- header of the caller is dropped (internal/api/api.go: outgoingHeader) -> Strip request headers
-# expects: the headers named by Connection and the hop-by-hop headers are dropped (internal/api/api.go: dropHopByHop) -> Strip request headers
-# expects: the service is asked for plain answers with Accept-Encoding identity, whatever the caller asked (internal/api/api.go: outgoingHeader) -> Strip request headers
-# expects: a host behind a front login gets the front login too (README.md: ## Using it; internal/api/api.go: send) -> Front login
-# expects: the front login is blanked out of the answer, as the secret and as its Basic value (internal/api/api.go: send, internal/forward/hide.go: HideSecrets) -> Front login
-# expects: a front login that an error quotes is blanked out of that error (internal/api/api.go: send, internal/forward/hide.go: HideInError) -> Hide front login in error
+# expects: a request over api.sock goes on over HTTPS to the service named by the Host header, with its method, path, query and body, and the answer comes back (README.md: ## Using it; internal/api/api.go: exchange, internal/forward/relay.go: Forward, Sender) -> Send on
+# expects: the caller's Authorization and Cookie headers are dropped and the login's Authorization is added (internal/forward/relay.go: outgoing, outgoingHeader) -> Strip request headers
+# expects: the caller's Forwarded, X-Forwarded-For, X-Forwarded-Host and X-Forwarded-Proto headers are dropped (internal/forward/relay.go: outgoingHeader) -> Strip request headers
+# expects: every Foblet- header of the caller is dropped (internal/forward/relay.go: outgoingHeader) -> Strip request headers
+# expects: the headers named by Connection and the hop-by-hop headers are dropped (internal/forward/relay.go: dropHopByHop, hopByHop) -> Strip request headers
+# expects: the service is asked for plain answers with Accept-Encoding identity, whatever the caller asked (internal/forward/relay.go: outgoingHeader) -> Strip request headers
+# expects: a host behind a front login gets the front login too (README.md: ## Using it; internal/api/api.go: exchange) -> Front login
+# expects: the front login is blanked out of the answer, as the secret and as its Basic value (internal/api/api.go: exchange, internal/forward/relay.go: Exchange, internal/forward/hide.go: HideSecrets) -> Front login
+# expects: a front login that an error quotes is blanked out of that error (internal/api/api.go: exchange, internal/forward/hide.go: HideInError) -> Hide front login in error
 # expects: the login the service sends back in an answer header is replaced with x characters (internal/forward/hide.go: HideSecrets) -> Hide login
 # expects: the login the service sends back in an answer body is replaced with x characters (internal/forward/hide.go: HideSecrets) -> Hide login
-# expects: a login that an error quotes is blanked out of that error (internal/api/api.go: send, internal/forward/hide.go: HideInError) -> Hide login in error
-# expects: a service that switches protocols is refused with 502 and its connection is closed (internal/api/api.go: send) -> Refuse 101
-# expects: the service's Set-Cookie, trailers and hop-by-hop answer headers are not passed back (internal/api/api.go: relay, dropHopByHop) -> Drop answer extras
-# expects: an answer without a Content-Type stays without one (internal/api/api.go: relay) -> Keep no Content-Type
-# expects: an answer cut short is cut short for the caller too and never looks complete (internal/api/api.go: relay) -> Cut-short answer
-# expects: a redirect is passed back as it is and not followed (README.md: ## Using it; internal/api/api.go: roundTrip) -> Do not follow redirects
-# expects: a service that cannot be reached is answered 502 with the host's name (internal/api/api.go: roundTrip) -> Unreachable service
-# expects: the login of the jira module works through api.sock, also behind a front login (README.md:   **Jira:** `foblet jira`, above.; internal/api/api.go: send) -> Jira login
+# expects: a login that an error quotes is blanked out of that error (internal/forward/relay.go: Exchange, internal/forward/hide.go: HideInError) -> Hide login in error
+# expects: a service that switches protocols is refused with 502 and its connection is closed (internal/forward/relay.go: Exchange) -> Refuse 101
+# expects: the service's Set-Cookie, trailers, 1xx answers and hop-by-hop answer headers are not passed back (internal/forward/relay.go: relay, dropHopByHop) -> Drop answer extras
+# expects: an answer without a Content-Type stays without one (internal/forward/relay.go: relay) -> Keep no Content-Type
+# expects: an answer cut short is cut short for the caller too and never looks complete (internal/forward/relay.go: relay) -> Cut-short answer
+# expects: a redirect is passed back as it is and not followed (README.md: ## Using it; internal/forward/relay.go: Sender) -> Do not follow redirects
+# expects: a service that cannot be reached is answered 502 with the host's name (internal/forward/relay.go: Sender, Forward) -> Unreachable service
+# expects: the login of the jira module works through api.sock, also behind a front login (README.md:   **Jira:** `foblet jira`, above.; internal/api/api.go: exchange) -> Jira login
 
 h=verify-forward-api-relay.example.com
 h1=h1-verify-forward-api-relay.example.com
@@ -57,14 +58,16 @@ status_is send 200
 body send | jq -e --arg h "$h" '.method == "POST" and .path == "/p/q" and .query == "x=1" and .body == "verify-relay-body" and .host == $h' > /dev/null
 stub requests "$h" | jq -e --arg a "Basic $b64" '.[-1] | .path == "/p/q?x=1" and .method == "POST" and .headers.Authorization == [$a]' > /dev/null
 
-step "Strip request headers" "Authorization, Cookie, Foblet- and hop-by-hop headers of the caller do not reach the service, and it is asked for identity encoding."
+step "Strip request headers" "Authorization, Cookie, Forwarded, X-Forwarded-, Foblet- and hop-by-hop headers of the caller do not reach the service, and it is asked for identity encoding."
 api -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h" -H 'Authorization: Bearer verify-caller-token' -H 'Cookie: c=1' -H 'Foblet-Extra: z' \
   -H 'Connection: close, X-Hop' -H 'X-Hop: 1' -H 'Keep-Alive: 5' -H 'TE: trailers' -H 'Proxy-Authorization: Basic eDp5' -H 'Accept-Encoding: gzip' -H 'X-Keep: yes' \
+  -H 'Forwarded: for=192.0.2.1' -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Forwarded-Host: evil.example.com' -H 'X-Forwarded-Proto: http' \
   "http://$h/headers" > "$EVIDENCE/headers.txt"
 status_is headers 200
 stub requests "$h" | jq -c '.[-1].headers' > "$EVIDENCE/seen-headers.json"
 jq -e --arg a "Basic $b64" '.Authorization == [$a] and (has("Cookie") | not)' "$EVIDENCE/seen-headers.json" > /dev/null
 jq -e '[keys[] | select(startswith("Foblet-"))] | length == 0' "$EVIDENCE/seen-headers.json" > /dev/null
+jq -e '[keys[] | select(. == "Forwarded" or startswith("X-Forwarded-"))] | length == 0' "$EVIDENCE/seen-headers.json" > /dev/null
 jq -e '(has("X-Hop") | not) and (has("Keep-Alive") | not) and (has("Te") | not) and (has("Proxy-Authorization") | not)' "$EVIDENCE/seen-headers.json" > /dev/null
 jq -e '.["Accept-Encoding"] == ["identity"] and .["X-Keep"] == ["yes"]' "$EVIDENCE/seen-headers.json" > /dev/null
 
@@ -103,16 +106,17 @@ api -G -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h1" --data-urlencod
 status_is switch 502
 grep -q 'the service switched protocols, which is not forwarded' "$EVIDENCE/switch.txt"
 
-step "Drop answer extras" "Set-Cookie, a trailer and hop-by-hop headers of the answer are not passed back, while other headers are."
-query=(--data-urlencode 'header=Set-Cookie:s=1' --data-urlencode 'header=X-K:v' --data-urlencode 'header=Connection:X-Resp' --data-urlencode 'header=X-Resp:1' --data-urlencode 'header=Keep-Alive:timeout=5' --data-urlencode 'trailer=X-Trail:t' --data-urlencode 'body=extras')
+step "Drop answer extras" "Set-Cookie, a trailer, a 103 answer and hop-by-hop headers of the answer are not passed back, while other headers are."
+query=(--data-urlencode 'early=X-Early:e' --data-urlencode 'header=Set-Cookie:s=1' --data-urlencode 'header=X-K:v' --data-urlencode 'header=Connection:X-Resp' --data-urlencode 'header=X-Resp:1' --data-urlencode 'header=Keep-Alive:timeout=5' --data-urlencode 'trailer=X-Trail:t' --data-urlencode 'body=extras')
 box dev curl -s -i -G --max-time 15 "${query[@]}" "https://$h1/extras" > "$EVIDENCE/direct.txt"
 grep -qi '^Set-Cookie: s=1' "$EVIDENCE/direct.txt"
 grep -q 'X-Trail: t' "$EVIDENCE/direct.txt"
+grep -q 'X-Early: e' "$EVIDENCE/direct.txt"
 api -G -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h1" "${query[@]}" "http://$h1/extras" > "$EVIDENCE/extras.txt"
 status_is extras 200
 grep -qi '^X-K: v' "$EVIDENCE/extras.txt"
 test "$(body extras)" = extras
-if grep -qi -e '^Set-Cookie' -e '^X-Resp' -e '^Keep-Alive' -e 'X-Trail' "$EVIDENCE/extras.txt"; then exit 1; fi
+if grep -qi -e '^Set-Cookie' -e '^X-Resp' -e '^Keep-Alive' -e 'X-Trail' -e 'X-Early' -e '^HTTP/[0-9.]* 1' "$EVIDENCE/extras.txt"; then exit 1; fi
 
 step "Keep no Content-Type" "An answer the service sends without a Content-Type reaches the caller without one, not with a guessed one."
 api -G -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h" --data-urlencode 'body=<html>verify</html>' --data-urlencode 'notype=1' "http://$h/notype" > "$EVIDENCE/notype.txt"
