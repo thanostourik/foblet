@@ -89,6 +89,9 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 			case r.URL.Host != "" || r.URL.Opaque != "":
 				http.Error(w, "foblet: a local address is not a proxy: send the path only", http.StatusBadRequest)
 				return
+			case !strings.HasPrefix(r.URL.Path, "/"):
+				http.Error(w, fmt.Sprintf("foblet: a local address forwards paths that start with /, got %q", r.URL.Path), http.StatusBadRequest)
+				return
 			case !isLocalName(r.Host):
 				http.Error(w, "foblet: a local address is for programs, not for pages in a browser", http.StatusForbidden)
 				return
