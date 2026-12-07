@@ -34,4 +34,4 @@ file=internal/api/api.go
 grep -q '^func (s \*Server) ServeHTTP' "$file" && printf 'api.sock request\t%s\n' "$file"
 
 file=internal/address/address.go
-grep -q 'ReverseProxy' "$file" && printf 'local address request\t%s\n' "$file"
+grep -q 'Handler: http.HandlerFunc' "$file" && printf 'local address request\t%s\n' "$file"

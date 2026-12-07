@@ -1,5 +1,5 @@
 # Send requests through local addresses and git through foblet: each gets the entry's login, a basic or a bearer one, and the caller's own login is dropped.
-# touches: internal/address/address.go internal/forward/login.go
+# touches: internal/address/address.go internal/forward/login.go internal/forward/relay.go
 # covers: local address request
 # expects: login says how the login is added: each address adds the kind it names (README.md:   `login`: how the login is added.) -> Basic login, Bearer login
 # expects: basic sends the entry's username and secret as an HTTP Basic login (README.md:   `basic`: the entry's username and secret, as an HTTP Basic login.; internal/forward/login.go: RoundTrip) -> Basic login
@@ -7,9 +7,10 @@
 # expects: git = true makes git send every request for upstream to the local address, and local addresses are only for git (README.md:   `git`: must be `true`: local addresses are only for git. It makes git send every request for `upstream` to the local address. Other programs reach a service through the service socket.) -> Git over the address, Refuse git false
 # expects: the address uses the entry whose address is the upstream, so one host under two upstreams uses two entries (README.md:   **Which entry an address uses.** The one whose address is `upstream`: in the example above, `https://gitlab.example.com`.) -> Basic login, Entry per upstream
 # expects: git over HTTPS needs nothing: repos keep their remote URLs, with no stored token (README.md:   **git over HTTPS:** nothing to do. Repos keep their remote URLs. Remove the old token from `~/.git-credentials`.) -> Git over the address
-# expects: the caller's Authorization and Cookie are dropped, so only the entry's login reaches the service (internal/address/address.go: New) -> Basic login
-# expects: a request goes to the upstream's host, with its path and query, and under the upstream's own path when it has one (internal/address/address.go: New) -> Basic login, Entry per upstream
-# expects: the service is asked for plain answers, whatever the caller accepts (internal/address/address.go: New) -> Basic login
+# expects: git push of a pack over 1 MiB and git fetch work through the local address, and the service gets the pushed commit (README.md:   **git over HTTPS:** nothing to do. Repos keep their remote URLs. Remove the old token from `~/.git-credentials`.) -> Git push and fetch
+# expects: the caller's Authorization and Cookie are dropped, so only the entry's login reaches the service (internal/address/address.go: addLogin, internal/forward/relay.go: OutgoingHeader) -> Basic login
+# expects: a request goes to the upstream's host, with its path and query, and under the upstream's own path when it has one (internal/address/address.go: addLogin) -> Basic login, Entry per upstream
+# expects: the service is asked for plain answers, whatever the caller accepts (internal/address/address.go: addLogin, internal/forward/relay.go: OutgoingHeader) -> Basic login
 # expects: an error of the address is answered 502 with foblet's message (internal/address/address.go: New) -> Unreachable upstream, Missing entry
 # expects: the login is blanked out of the answer when the service sends it back (internal/address/address.go: addLogin) -> Basic login, Bearer login
 # expects: an upstream that cannot be reached is answered with "could not reach" and its host (internal/address/address.go: send) -> Unreachable upstream
@@ -118,6 +119,16 @@ jq -e --arg v "Basic $(basic gituser "$gitsecret")" '.headers.Authorization == [
 box dev sh -c "cd /tmp && rm -rf verify-login-clone && git clone -q https://$g/$repo.git verify-login-clone && git -C verify-login-clone config remote.origin.url" > "$EVIDENCE/remote-url.txt"
 grep -q -x "https://$g/$repo.git" "$EVIDENCE/remote-url.txt"
 box dev test -f /tmp/verify-login-clone/README.md
+
+step "Git push and fetch" "A commit with a 2 MiB file pushed from the clone to a new branch arrives at the service, and a fetch through the address brings it back."
+box dev sh -c 'cd /tmp/verify-login-clone && head -c 2097152 /dev/urandom > big.bin && git add big.bin &&
+  git -c user.name=verify -c user.email=verify@example.com -c commit.gpgsign=false commit -q -m verify-push &&
+  git push -q origin HEAD:refs/heads/verify-push && git rev-parse HEAD' > "$EVIDENCE/push-head.txt"
+stub sh "git -c safe.directory=\* --git-dir=/data/git/$g/$repo.git rev-parse refs/heads/verify-push" > "$EVIDENCE/push-server.txt"
+test "$(cat "$EVIDENCE/push-server.txt")" = "$(cat "$EVIDENCE/push-head.txt")"
+stub requests "$g" | jq -e 'any(.[]; .method == "POST" and (.path | endswith("/git-receive-pack")))' > /dev/null
+box dev sh -c 'cd /tmp/verify-login-clone && git update-ref -d refs/remotes/origin/verify-push && git fetch -q origin && git rev-parse refs/remotes/origin/verify-push' > "$EVIDENCE/fetch-head.txt"
+test "$(cat "$EVIDENCE/fetch-head.txt")" = "$(cat "$EVIDENCE/push-head.txt")"
 
 step "Unreachable upstream" "An upstream whose port nothing listens on is answered 502 with foblet's could-not-reach message naming the host."
 out=$(box dev curl -s -w '\n%{http_code}' http://127.0.0.1:7425/x)

@@ -133,6 +133,11 @@ git = true
 **Which entry an address uses.** The one whose address is `upstream`: in the example above,
 `https://gitlab.example.com`.
 
+**What an address passes on.** The same as the service socket: it drops the caller's login header
+and cookie, never passes the service's `Set-Cookie`, trailers or 1xx answers back, does not forward
+`TRACE`, `CONNECT`, a protocol upgrade or a path with `..` in it, and replaces a login that the
+service sends back with `x` characters. git over HTTPS needs none of what it drops.
+
 After every change to the file, run `sudo foblet apply`.
 
 ## Commands

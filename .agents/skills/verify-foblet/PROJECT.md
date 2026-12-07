@@ -116,7 +116,9 @@ request: `stub requests <host>`.
   `bin/release` wrote for the calling box's address; 404 when nothing was published for it.
 - Any other host: an echo of the request as JSON (method, host, path, query, headers, body). The query shapes the answer:
   `status=<code>`, `location=<url>`, `header=<Name>:<value>` (repeatable), `body=<text>` (sent as text instead of the
-  echo). It cannot send trailers or 1xx answers.
+  echo), `trailer=<Name>:<value>` (repeatable, after the body), `early=<Name>:<value>` (repeatable, a 103 answer with
+  these headers first). On an `h1-` host, `upgrade=<text>` answers 101 to the protocol the request's `Upgrade` names
+  (`websocket` when none) and sends `<text>` on the switched connection.
 
 ## Helpers
 

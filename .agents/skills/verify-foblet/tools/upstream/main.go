@@ -212,6 +212,16 @@ func (s *stub) serve(w http.ResponseWriter, r *http.Request) {
 
 func echo(w http.ResponseWriter, r *http.Request, body []byte) {
 	q := r.URL.Query()
+	// early=<Name>:<value> (repeatable) sends a 103 Early Hints answer with these headers before the real one
+	if early := q["early"]; len(early) > 0 {
+		for _, header := range early {
+			if name, value, ok := strings.Cut(header, ":"); ok {
+				w.Header().Add(strings.TrimSpace(name), strings.TrimSpace(value))
+			}
+		}
+		w.WriteHeader(http.StatusEarlyHints)
+		clear(w.Header())
+	}
 	for _, header := range q["header"] {
 		if name, value, ok := strings.Cut(header, ":"); ok {
 			w.Header().Add(strings.TrimSpace(name), strings.TrimSpace(value))
@@ -247,8 +257,9 @@ func echo(w http.ResponseWriter, r *http.Request, body []byte) {
 		panic(http.ErrAbortHandler)
 	}
 	// garbage=<text> answers with a line that is not HTTP; trailerjunk=<text> answers 200 "hello" whose chunked body ends
-	// in a broken trailer line holding <text>. Both need HTTP/1.1 (an h1- host); the client's error quotes <text>.
-	for _, raw := range []string{"garbage", "trailerjunk"} {
+	// in a broken trailer line holding <text>; upgrade=<text> switches to the protocol the request's Upgrade names
+	// (websocket when none) and sends <text> on the switched connection. All need HTTP/1.1 (an h1- host).
+	for _, raw := range []string{"garbage", "trailerjunk", "upgrade"} {
 		text, ok := q[raw]
 		hijacker, can := w.(http.Hijacker)
 		if !ok || !can {
@@ -258,9 +269,16 @@ func echo(w http.ResponseWriter, r *http.Request, body []byte) {
 		if err != nil {
 			continue
 		}
-		if raw == "garbage" {
+		switch raw {
+		case "garbage":
 			io.WriteString(conn, text[0]+"\r\n\r\n")
-		} else {
+		case "upgrade":
+			protocol := r.Header.Get("Upgrade")
+			if protocol == "" {
+				protocol = "websocket"
+			}
+			io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: "+protocol+"\r\nConnection: Upgrade\r\n\r\n"+text[0])
+		default:
 			io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\nBad Line "+text[0]+"\r\n\r\n")
 		}
 		conn.Close()

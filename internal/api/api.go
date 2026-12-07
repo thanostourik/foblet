@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net"
 	"net/http"
@@ -32,9 +31,6 @@ var logins = map[string]forward.Kind{
 	"bearer": forward.Bearer,
 	"jira":   forward.Jira,
 }
-
-var hopByHop = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
-	"Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
 
 type Settings struct {
 	User    string
@@ -101,7 +97,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer response.Body.Close()
-	relay(w, response)
+	forward.Relay(w, response)
 }
 
 func fail(w http.ResponseWriter, status int, err error) {
@@ -180,7 +176,7 @@ func (s *Server) loginFor(name string, kind forward.Kind, base *url.URL) forward
 }
 
 func (s *Server) send(r *http.Request, to route) (*http.Response, error) {
-	out := (&http.Request{Method: r.Method, URL: to.target, Header: outgoingHeader(r.Header),
+	out := (&http.Request{Method: r.Method, URL: to.target, Header: forward.OutgoingHeader(r.Header),
 		Body: r.Body, ContentLength: r.ContentLength}).WithContext(r.Context())
 	var secrets []string
 	send := s.roundTrip
@@ -214,12 +210,9 @@ func (s *Server) send(r *http.Request, to route) (*http.Response, error) {
 	if err != nil {
 		return nil, forward.HideInError(err, secrets...)
 	}
-	// a switched protocol would hand the caller the connection itself, where nothing blanks the login
-	if response.StatusCode == http.StatusSwitchingProtocols {
-		response.Body.Close()
-		return nil, errors.New("the service switched protocols, which is not forwarded")
+	if err := forward.HideSecrets(response, secrets...); err != nil {
+		return nil, err
 	}
-	forward.HideSecrets(response, secrets...)
 	return response, nil
 }
 
@@ -229,65 +222,4 @@ func (s *Server) roundTrip(r *http.Request) (*http.Response, error) {
 		return nil, fmt.Errorf("could not reach %s: %w", r.URL.Host, err)
 	}
 	return response, nil
-}
-
-func outgoingHeader(in http.Header) http.Header {
-	out := in.Clone()
-	dropHopByHop(out)
-	for name := range out {
-		if strings.HasPrefix(name, "Foblet-") {
-			delete(out, name)
-		}
-	}
-	out.Del("Authorization")
-	out.Del("Cookie")
-	// plain answers, so that the login can be blanked out of them
-	out.Set("Accept-Encoding", "identity")
-	return out
-}
-
-func dropHopByHop(header http.Header) {
-	for _, field := range header.Values("Connection") {
-		for _, name := range strings.Split(field, ",") {
-			header.Del(strings.TrimSpace(name))
-		}
-	}
-	for _, name := range hopByHop {
-		header.Del(name)
-	}
-}
-
-// relay passes the answer on as it arrives. Its trailers are not passed on: they come after the
-// body, where nothing blanks the login out of them.
-func relay(w http.ResponseWriter, response *http.Response) {
-	header := w.Header()
-	for name, values := range response.Header {
-		header[name] = values
-	}
-	dropHopByHop(header)
-	// a session cookie can stand in for the login, so the caller does not get one
-	header.Del("Set-Cookie")
-	// without a Content-Type the server would guess one, and the answer would no longer be as sent
-	if _, typed := header["Content-Type"]; !typed {
-		header["Content-Type"] = nil
-	}
-	w.WriteHeader(response.StatusCode)
-	flusher := http.NewResponseController(w)
-	buffer := make([]byte, 32<<10)
-	for {
-		n, err := response.Body.Read(buffer)
-		if n > 0 {
-			if _, err := w.Write(buffer[:n]); err != nil {
-				return
-			}
-			flusher.Flush()
-		}
-		if errors.Is(err, io.EOF) {
-			return
-		}
-		if err != nil {
-			// the status is already sent: an answer cut short must not look complete to the caller
-			panic(http.ErrAbortHandler)
-		}
-	}
 }
