@@ -162,7 +162,8 @@ func (a *Address) addLogin(r *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	target := &url.URL{Scheme: a.upstream.Scheme, Host: a.upstream.Host, Path: path, RawPath: escaped, RawQuery: r.URL.RawQuery}
+	target := &url.URL{Scheme: a.upstream.Scheme, Host: a.upstream.Host, Path: path, RawPath: escaped, RawQuery: r.URL.RawQuery,
+		ForceQuery: r.URL.ForceQuery}
 	response, secrets, err := a.login.RoundTrip(forward.Outgoing(r, target), a.send)
 	if err != nil {
 		return nil, forward.HideInError(err, secrets...)

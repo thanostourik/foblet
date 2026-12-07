@@ -10,7 +10,7 @@
 # expects: git push of a pack over 1 MiB and git fetch work through the local address, and the service gets the pushed commit (README.md:   **git over HTTPS:** nothing to do. Repos keep their remote URLs. Remove the old token from `~/.git-credentials`.) -> Git push and fetch
 # expects: the caller's Authorization and Cookie are dropped, so only the entry's login reaches the service (internal/address/address.go: addLogin, internal/forward/relay.go: Outgoing, outgoingHeader) -> Basic login
 # expects: the caller's Forwarded, X-Forwarded-For, X-Forwarded-Host and X-Forwarded-Proto headers are dropped (internal/forward/relay.go: outgoingHeader) -> Basic login
-# expects: a request goes to the upstream's host, with its path and query, and under the upstream's own path when it has one, escapes kept, an encoded slash at its end too (internal/address/address.go: addLogin, basePath) -> Basic login, Entry per upstream
+# expects: a request goes to the upstream's host, with its path and query, and under the upstream's own path when it has one, escapes kept, an encoded slash at its end too, and an empty query kept (internal/address/address.go: addLogin, basePath) -> Basic login, Entry per upstream
 # expects: the service is asked for plain answers, whatever the caller accepts (internal/address/address.go: addLogin, internal/forward/relay.go: outgoingHeader) -> Basic login
 # expects: an error of the address is answered 502 with foblet's message (internal/address/address.go: New) -> Unreachable upstream, Missing entry
 # expects: the login is blanked out of the answer when the service sends it back (internal/address/address.go: addLogin) -> Basic login, Bearer login
@@ -36,7 +36,7 @@ last() { stub requests "$1" | jq -c '.[-1]'; }
 basic() { printf '%s' "$1:$2" | base64 -w0; }
 saveentry() { printf '%s\n' "$3" | box root foblet set "$1" --username "$2" --secret-file - > /dev/null; }
 
-step "Start box" "A box with five addresses (basic, bearer, basic under a path, git, one with no entry and one unreachable) and their entries, applied; each address answers."
+step "Start box" "A box with seven addresses (basic, bearer, basic under a path, basic under a path ending in an encoded slash, git, one with no entry and one unreachable) and their entries, applied; each address answers."
 cleanup
 box up > /dev/null
 saveentry "https://$a" verify-login-user verify-login-secret-1
@@ -101,6 +101,8 @@ box dev curl -s -f -H 'Authorization: Bearer verify-caller-token-1' -H 'Cookie: 
   -H 'Forwarded: for=192.0.2.1' -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Forwarded-Host: evil.example.com' -H 'X-Forwarded-Proto: http' "http://127.0.0.1:7421/a/b?q=1" > "$EVIDENCE/basic-answer.json"
 last "$a" > "$EVIDENCE/basic-seen.json"
 jq -e '[.headers | keys[] | select(. == "Forwarded" or startswith("X-Forwarded-"))] | length == 0' "$EVIDENCE/basic-seen.json" > /dev/null
+box dev curl -s -f -o /dev/null --request-target "/empty?" "http://127.0.0.1:7421/"
+last "$a" | jq -e '.path == "/empty?"' > /dev/null
 jq -e --arg v "Basic $(basic verify-login-user verify-login-secret-1)" '.path == "/a/b?q=1" and .headers.Authorization == [$v] and (.headers | has("Cookie") | not) and .headers["Accept-Encoding"] == ["identity"]' "$EVIDENCE/basic-seen.json" > /dev/null
 jq -e '.host == "'"$a"'" and .path == "/a/b" and .query == "q=1" and (.headers.Authorization[0] | test("^Basic x+$"))' "$EVIDENCE/basic-answer.json" > /dev/null
 if grep -q -e verify-login-secret-1 -e "$(basic verify-login-user verify-login-secret-1)" "$EVIDENCE/basic-answer.json"; then exit 1; fi
