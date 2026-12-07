@@ -39,9 +39,9 @@ type Settings struct {
 }
 
 type Server struct {
-	lookup    entry.Lookup
-	settings  func() Settings
-	transport http.RoundTripper
+	lookup   entry.Lookup
+	settings func() Settings
+	send     forward.Send
 
 	mu   sync.Mutex
 	made map[madeKey]forward.Login
@@ -61,7 +61,7 @@ type uidKey struct{}
 
 func New(lookup entry.Lookup, settings func() Settings) *Server {
 	return &Server{lookup: lookup, settings: settings, made: map[madeKey]forward.Login{},
-		transport: http.DefaultTransport.(*http.Transport).Clone()}
+		send: forward.Sender()}
 }
 
 func (s *Server) HTTPServer() *http.Server {
@@ -91,13 +91,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, status, err)
 		return
 	}
-	response, err := s.send(r, to)
-	if err != nil {
-		fail(w, http.StatusBadGateway, err)
-		return
-	}
-	defer response.Body.Close()
-	forward.Relay(w, response)
+	forward.Forward(w, r, to.target, func(out *http.Request) (*http.Response, error) { return s.exchange(out, to) })
 }
 
 func fail(w http.ResponseWriter, status int, err error) {
@@ -175,50 +169,24 @@ func (s *Server) loginFor(name string, kind forward.Kind, base *url.URL) forward
 	return s.made[key]
 }
 
-func (s *Server) send(r *http.Request, to route) (*http.Response, error) {
-	out := forward.Outgoing(r, to.target)
-	var secrets []string
-	send := s.roundTrip
-	if to.front != nil {
-		front, _, err := s.lookup(r.Context(), to.front.Front.Login)
+func (s *Server) exchange(out *http.Request, to route) (*http.Response, error) {
+	if to.front == nil {
+		return forward.Exchange(out, to.login, s.send)
+	}
+	front, _, err := s.lookup(out.Context(), to.front.Front.Login)
+	if err != nil {
+		return nil, fmt.Errorf("the front login of the module %q: %w", to.front.Name, err)
+	}
+	frontSecrets := []string{front.Secret, forward.BasicValue(front.Username, front.Secret)}
+	send := func(r *http.Request) (*http.Response, error) {
+		withFront := r.Clone(r.Context())
+		withFront.SetBasicAuth(front.Username, front.Secret)
+		response, err := s.send(withFront)
+		// a login may keep this error after the front login's entry has changed
 		if err != nil {
-			return nil, fmt.Errorf("the front login of the module %q: %w", to.front.Name, err)
+			return nil, forward.HideInError(err, frontSecrets...)
 		}
-		frontSecrets := []string{front.Secret, forward.BasicValue(front.Username, front.Secret)}
-		secrets = append(secrets, frontSecrets...)
-		send = func(r *http.Request) (*http.Response, error) {
-			withFront := r.Clone(r.Context())
-			withFront.SetBasicAuth(front.Username, front.Secret)
-			response, err := s.roundTrip(withFront)
-			// a login may keep this error after the front login's entry has changed
-			if err != nil {
-				return nil, forward.HideInError(err, frontSecrets...)
-			}
-			return response, nil
-		}
+		return response, nil
 	}
-	var response *http.Response
-	var err error
-	if to.login == nil {
-		response, err = send(out)
-	} else {
-		var own []string
-		response, own, err = to.login.RoundTrip(out, send)
-		secrets = append(secrets, own...)
-	}
-	if err != nil {
-		return nil, forward.HideInError(err, secrets...)
-	}
-	if err := forward.HideSecrets(response, secrets...); err != nil {
-		return nil, err
-	}
-	return response, nil
-}
-
-func (s *Server) roundTrip(r *http.Request) (*http.Response, error) {
-	response, err := s.transport.RoundTrip(r)
-	if err != nil {
-		return nil, fmt.Errorf("could not reach %s: %w", r.URL.Host, err)
-	}
-	return response, nil
+	return forward.Exchange(out, to.login, send, frontSecrets...)
 }

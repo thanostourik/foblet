@@ -3,7 +3,6 @@ package forward
 import (
 	"bytes"
 	"encoding/base64"
-	"errors"
 	"io"
 	"net/http"
 )
@@ -35,15 +34,10 @@ func (h hiddenError) Error() string { return string(blank([]byte(h.err.Error()),
 
 func (h hiddenError) Unwrap() error { return h.err }
 
-func HideSecrets(response *http.Response, secrets ...string) error {
-	// a switched protocol would hand the caller the connection itself, where nothing blanks the login
-	if response.StatusCode == http.StatusSwitchingProtocols {
-		response.Body.Close()
-		return errors.New("the service switched protocols, which is not forwarded")
-	}
+func HideSecrets(response *http.Response, secrets ...string) {
 	hidden := hidden(secrets)
 	if len(hidden) == 0 {
-		return nil
+		return
 	}
 	for _, values := range response.Header {
 		for i, value := range values {
@@ -51,7 +45,6 @@ func HideSecrets(response *http.Response, secrets ...string) error {
 		}
 	}
 	response.Body = &hidingBody{source: response.Body, secrets: hidden}
-	return nil
 }
 
 func BasicValue(username, secret string) string {

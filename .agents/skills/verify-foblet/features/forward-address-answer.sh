@@ -1,7 +1,7 @@
 # Read an answer through a local address: no cookie, HSTS, trailers, 1xx answers or switched protocols, Location pointing at the local address, and the login blanked out wherever it comes back.
 # touches: internal/address/address.go internal/forward/hide.go internal/forward/relay.go
 # covers: local address request
-# expects: the service's Set-Cookie is not passed back (internal/forward/relay.go: Relay) -> Drop Set-Cookie and HSTS
+# expects: the service's Set-Cookie is not passed back (internal/forward/relay.go: relay) -> Drop Set-Cookie and HSTS
 # expects: the service's Strict-Transport-Security is not passed back (internal/address/address.go: hideUpstream) -> Drop Set-Cookie and HSTS
 # expects: a Location at the upstream is rewritten to the local address, keeping its path, query and fragment (internal/address/address.go: hideUpstream, localLocation) -> Rewrite Location
 # expects: a Location with an escaped path keeps it escaped (internal/address/address.go: localLocation) -> Rewrite Location
@@ -14,18 +14,18 @@
 # expects: the login is blanked out of the answer's body, every time it occurs, with x characters of the same length (internal/forward/hide.go: HideSecrets, blank) -> Hide login
 # expects: the Basic value of the login is blanked out of what the service sends back (internal/forward/hide.go: BasicValue, HideSecrets) -> Hide login
 # expects: a request that asks for a protocol upgrade is refused with 400, and nothing is sent (internal/address/address.go: New) -> Refuse upgrade
-# expects: a service that switches protocols is answered 502, never handing over the connection (internal/forward/hide.go: HideSecrets) -> Refuse 101
-# expects: the trailers of the service's answer are not passed back (internal/forward/relay.go: Relay) -> Drop trailers and 1xx
-# expects: the 1xx answers the service sends before its answer, and their headers, are not passed back (internal/forward/relay.go: Relay) -> Drop trailers and 1xx
-# expects: the answer's status and headers reach the caller as soon as they arrive, before a slow body (internal/forward/relay.go: Relay) -> Headers before a slow body
-# expects: an upload with Expect: 100-continue that the service refuses before reading it is answered with the refusal, and the caller is never told to send the body (internal/forward/relay.go: Outgoing) -> Refused upload
+# expects: a service that switches protocols is answered 502, never handing over the connection (internal/forward/relay.go: Exchange) -> Refuse 101
+# expects: the trailers of the service's answer are not passed back (internal/forward/relay.go: relay) -> Drop trailers and 1xx
+# expects: the 1xx answers the service sends before its answer, and their headers, are not passed back (internal/forward/relay.go: relay) -> Drop trailers and 1xx
+# expects: the answer's status and headers reach the caller as soon as they arrive, before a slow body (internal/forward/relay.go: relay) -> Headers before a slow body
+# expects: an upload with Expect: 100-continue that the service refuses before reading it is answered with the refusal, and the caller is never told to send the body (internal/forward/relay.go: outgoing) -> Refused upload
 # expects: a login split over two reads of the answer is still blanked out (internal/forward/hide.go: Read, ready) -> Hide split login
 # expects: an answer's end that only looks like the start of the login is passed on at the end of the answer (internal/forward/hide.go: Read, ready) -> Keep a login-like end
 # expects: a login of fewer than 8 characters is not blanked out (internal/forward/hide.go: hidden; README.md:   **A login is only blanked out of an answer when it comes back exactly as it was sent,** and only if the secret has 8 characters or more. A service that sends it back in another form, for example inside a longer encoded text, gives it away.) -> Short login
 # expects: a login that comes back in another form, inside a longer encoded text, is not blanked out (README.md:   **A login is only blanked out of an answer when it comes back exactly as it was sent,** and only if the secret has 8 characters or more. A service that sends it back in another form, for example inside a longer encoded text, gives it away.) -> Another form
 # expects: Git LFS gets the login blanked out of the answer, so the download that follows is refused (README.md:   **Git LFS does not work through a `git = true` address.** The git server answers an LFS request with the login, for the program to use at the server's real address. foblet blanks it out, so the download that follows is refused.) -> Git LFS
 # expects: the login is blanked out of an error that quotes it (internal/forward/hide.go: HideInError, Error) -> Hide login in error
-# expects: the login is blanked out of an error of reading the answer, such as a broken trailer line, which foblet logs (internal/forward/hide.go: Read, internal/forward/relay.go: Relay) -> Hide login in read error
+# expects: the login is blanked out of an error of reading the answer, such as a broken trailer line, which foblet logs (internal/forward/hide.go: Read, internal/forward/relay.go: relay) -> Hide login in read error
 # expects: closing the answer closes the service's answer (internal/forward/hide.go: Close) -> not driven: the local address closes the body of the answer after each answer, and no caller or log shows the difference
 # expects: a hidden error still holds the error it wraps (internal/forward/hide.go: Unwrap) -> not driven: only an errors.Is or errors.As reads it, and no answer or log shows the difference
 

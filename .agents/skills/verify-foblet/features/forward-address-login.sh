@@ -8,16 +8,16 @@
 # expects: the address uses the entry whose address is the upstream, so one host under two upstreams uses two entries (README.md:   **Which entry an address uses.** The one whose address is `upstream`: in the example above, `https://gitlab.example.com`.) -> Basic login, Entry per upstream
 # expects: git over HTTPS needs nothing: repos keep their remote URLs, with no stored token (README.md:   **git over HTTPS:** nothing to do. Repos keep their remote URLs. Remove the old token from `~/.git-credentials`.) -> Git over the address
 # expects: git push of a pack over 1 MiB and git fetch work through the local address, and the service gets the pushed commit (README.md:   **git over HTTPS:** nothing to do. Repos keep their remote URLs. Remove the old token from `~/.git-credentials`.) -> Git push and fetch
-# expects: the caller's Authorization and Cookie are dropped, so only the entry's login reaches the service (internal/address/address.go: addLogin, internal/forward/relay.go: Outgoing, outgoingHeader) -> Basic login
+# expects: the caller's Authorization and Cookie are dropped, so only the entry's login reaches the service (internal/forward/relay.go: outgoing, outgoingHeader) -> Basic login
 # expects: the caller's Forwarded, X-Forwarded-For, X-Forwarded-Host and X-Forwarded-Proto headers are dropped (internal/forward/relay.go: outgoingHeader) -> Basic login
-# expects: a request goes to the upstream's host, with its path and query, and under the upstream's own path when it has one, escapes kept, an encoded slash at its end too, and an empty query kept (internal/address/address.go: addLogin, basePath) -> Basic login, Entry per upstream
-# expects: the service is asked for plain answers, whatever the caller accepts (internal/address/address.go: addLogin, internal/forward/relay.go: outgoingHeader) -> Basic login
+# expects: a request goes to the upstream's host, with its path and query, and under the upstream's own path when it has one, escapes kept, an encoded slash at its end too, and an empty query kept (internal/address/address.go: target, basePath) -> Basic login, Entry per upstream
+# expects: the service is asked for plain answers, whatever the caller accepts (internal/forward/relay.go: outgoingHeader) -> Basic login
 # expects: an error of the address is answered 502 with foblet's message (internal/address/address.go: New) -> Unreachable upstream, Missing entry
-# expects: the login is blanked out of the answer when the service sends it back (internal/address/address.go: addLogin) -> Basic login, Bearer login
-# expects: an upstream that cannot be reached is answered with "could not reach" and its host (internal/address/address.go: send) -> Unreachable upstream
-# expects: an upstream that cannot be reached is answered at once, also to an upload that waits for 100 Continue (internal/forward/relay.go: Outgoing, Close) -> Unreachable upstream
-# expects: the caller's body is not read once its request is over, even by a send still running (internal/forward/relay.go: Outgoing, Read) -> not driven: it needs the transport's writer to still be reading when the handler returns, a timing no step can arrange
-# expects: a request for an address whose entry does not exist is refused with that error, and nothing is sent (internal/forward/login.go: RoundTrip, internal/address/address.go: addLogin) -> Missing entry
+# expects: the login is blanked out of the answer when the service sends it back (internal/forward/relay.go: Exchange) -> Basic login, Bearer login
+# expects: an upstream that cannot be reached is answered with "could not reach" and its host (internal/forward/relay.go: Sender) -> Unreachable upstream
+# expects: an upstream that cannot be reached is answered at once, also to an upload that waits for 100 Continue (internal/forward/relay.go: outgoing, Close) -> Unreachable upstream
+# expects: the caller's body is not read once its request is over, even by a send still running (internal/forward/relay.go: outgoing, Read) -> not driven: it needs the transport's writer to still be reading when the handler returns, a timing no step can arrange
+# expects: a request for an address whose entry does not exist is refused with that error, and nothing is sent (internal/forward/login.go: RoundTrip, internal/forward/relay.go: Exchange) -> Missing entry
 
 a=verify-forward-address-login.example.com
 b=verify-forward-address-login-b.example.com

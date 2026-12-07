@@ -1,25 +1,25 @@
 # Send requests through the service socket, api.sock: foblet sends them on over HTTPS with the login added, and passes the answer back without secrets.
 # touches: internal/api/api.go internal/forward/hide.go internal/forward/relay.go
 # covers: api.sock request
-# expects: a request over api.sock goes on over HTTPS to the service named by the Host header, with its method, path, query and body, and the answer comes back (README.md: ## Using it; internal/api/api.go: send, roundTrip) -> Send on
-# expects: the caller's Authorization and Cookie headers are dropped and the login's Authorization is added (internal/forward/relay.go: Outgoing, outgoingHeader) -> Strip request headers
+# expects: a request over api.sock goes on over HTTPS to the service named by the Host header, with its method, path, query and body, and the answer comes back (README.md: ## Using it; internal/api/api.go: exchange, internal/forward/relay.go: Forward, Sender) -> Send on
+# expects: the caller's Authorization and Cookie headers are dropped and the login's Authorization is added (internal/forward/relay.go: outgoing, outgoingHeader) -> Strip request headers
 # expects: the caller's Forwarded, X-Forwarded-For, X-Forwarded-Host and X-Forwarded-Proto headers are dropped (internal/forward/relay.go: outgoingHeader) -> Strip request headers
 # expects: every Foblet- header of the caller is dropped (internal/forward/relay.go: outgoingHeader) -> Strip request headers
 # expects: the headers named by Connection and the hop-by-hop headers are dropped (internal/forward/relay.go: dropHopByHop, hopByHop) -> Strip request headers
 # expects: the service is asked for plain answers with Accept-Encoding identity, whatever the caller asked (internal/forward/relay.go: outgoingHeader) -> Strip request headers
-# expects: a host behind a front login gets the front login too (README.md: ## Using it; internal/api/api.go: send) -> Front login
-# expects: the front login is blanked out of the answer, as the secret and as its Basic value (internal/api/api.go: send, internal/forward/hide.go: HideSecrets) -> Front login
-# expects: a front login that an error quotes is blanked out of that error (internal/api/api.go: send, internal/forward/hide.go: HideInError) -> Hide front login in error
+# expects: a host behind a front login gets the front login too (README.md: ## Using it; internal/api/api.go: exchange) -> Front login
+# expects: the front login is blanked out of the answer, as the secret and as its Basic value (internal/api/api.go: exchange, internal/forward/relay.go: Exchange, internal/forward/hide.go: HideSecrets) -> Front login
+# expects: a front login that an error quotes is blanked out of that error (internal/api/api.go: exchange, internal/forward/hide.go: HideInError) -> Hide front login in error
 # expects: the login the service sends back in an answer header is replaced with x characters (internal/forward/hide.go: HideSecrets) -> Hide login
 # expects: the login the service sends back in an answer body is replaced with x characters (internal/forward/hide.go: HideSecrets) -> Hide login
-# expects: a login that an error quotes is blanked out of that error (internal/api/api.go: send, internal/forward/hide.go: HideInError) -> Hide login in error
-# expects: a service that switches protocols is refused with 502 and its connection is closed (internal/api/api.go: send, internal/forward/hide.go: HideSecrets) -> Refuse 101
-# expects: the service's Set-Cookie, trailers, 1xx answers and hop-by-hop answer headers are not passed back (internal/forward/relay.go: Relay, dropHopByHop) -> Drop answer extras
-# expects: an answer without a Content-Type stays without one (internal/forward/relay.go: Relay) -> Keep no Content-Type
-# expects: an answer cut short is cut short for the caller too and never looks complete (internal/forward/relay.go: Relay) -> Cut-short answer
-# expects: a redirect is passed back as it is and not followed (README.md: ## Using it; internal/api/api.go: roundTrip) -> Do not follow redirects
-# expects: a service that cannot be reached is answered 502 with the host's name (internal/api/api.go: roundTrip) -> Unreachable service
-# expects: the login of the jira module works through api.sock, also behind a front login (README.md:   **Jira:** `foblet jira`, above.; internal/api/api.go: send) -> Jira login
+# expects: a login that an error quotes is blanked out of that error (internal/forward/relay.go: Exchange, internal/forward/hide.go: HideInError) -> Hide login in error
+# expects: a service that switches protocols is refused with 502 and its connection is closed (internal/forward/relay.go: Exchange) -> Refuse 101
+# expects: the service's Set-Cookie, trailers, 1xx answers and hop-by-hop answer headers are not passed back (internal/forward/relay.go: relay, dropHopByHop) -> Drop answer extras
+# expects: an answer without a Content-Type stays without one (internal/forward/relay.go: relay) -> Keep no Content-Type
+# expects: an answer cut short is cut short for the caller too and never looks complete (internal/forward/relay.go: relay) -> Cut-short answer
+# expects: a redirect is passed back as it is and not followed (README.md: ## Using it; internal/forward/relay.go: Sender) -> Do not follow redirects
+# expects: a service that cannot be reached is answered 502 with the host's name (internal/forward/relay.go: Sender, Forward) -> Unreachable service
+# expects: the login of the jira module works through api.sock, also behind a front login (README.md:   **Jira:** `foblet jira`, above.; internal/api/api.go: exchange) -> Jira login
 
 h=verify-forward-api-relay.example.com
 h1=h1-verify-forward-api-relay.example.com

@@ -40,7 +40,7 @@ type Address struct {
 	allowedUID int
 	user       string
 
-	transport http.RoundTripper
+	send      forward.Send
 	login     forward.Login
 	server    *http.Server
 	listenMu  sync.Mutex
@@ -53,7 +53,7 @@ type uidKey struct{}
 func New(name string, cfg config.Address, user string, allowedUID int, lookup entry.Lookup) *Address {
 	upstream, _ := url.Parse(cfg.Upstream)
 	a := &Address{name: name, config: cfg, upstream: upstream, lookup: lookup, allowedUID: allowedUID, user: user, listening: map[string]bool{},
-		transport: http.DefaultTransport.(*http.Transport).Clone()}
+		send: forward.Sender()}
 	kind := forward.Basic
 	if cfg.Login == "bearer" {
 		kind = forward.Bearer
@@ -105,14 +105,14 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 				http.Error(w, "foblet: a protocol upgrade is not forwarded", http.StatusBadRequest)
 				return
 			}
-			response, err := a.addLogin(r)
-			if err != nil {
-				http.Error(w, "foblet: "+err.Error(), http.StatusBadGateway)
-				return
-			}
-			defer response.Body.Close()
-			a.hideUpstream(response, "http://"+r.Host)
-			forward.Relay(w, response)
+			forward.Forward(w, r, a.target(r), func(out *http.Request) (*http.Response, error) {
+				response, err := forward.Exchange(out, a.login, a.send)
+				if err != nil {
+					return nil, err
+				}
+				a.hideUpstream(response, "http://"+r.Host)
+				return response, nil
+			})
 		}),
 	}
 	return a
@@ -156,30 +156,12 @@ func (a *Address) Stop() {
 	a.server.Close()
 }
 
-func (a *Address) addLogin(r *http.Request) (*http.Response, error) {
+func (a *Address) target(r *http.Request) *url.URL {
 	escaped := a.basePath() + r.URL.EscapedPath()
-	path, err := url.PathUnescape(escaped)
-	if err != nil {
-		return nil, err
-	}
-	target := &url.URL{Scheme: a.upstream.Scheme, Host: a.upstream.Host, Path: path, RawPath: escaped, RawQuery: r.URL.RawQuery,
-		ForceQuery: r.URL.ForceQuery}
-	response, secrets, err := a.login.RoundTrip(forward.Outgoing(r, target), a.send)
-	if err != nil {
-		return nil, forward.HideInError(err, secrets...)
-	}
-	if err := forward.HideSecrets(response, secrets...); err != nil {
-		return nil, err
-	}
-	return response, nil
-}
-
-func (a *Address) send(r *http.Request) (*http.Response, error) {
-	response, err := a.transport.RoundTrip(r)
-	if err != nil {
-		return nil, fmt.Errorf("could not reach %s: %w", a.upstream.Host, err)
-	}
-	return response, nil
+	// both halves are escaped paths of parsed URLs, so unescaping them cannot fail
+	path, _ := url.PathUnescape(escaped)
+	return &url.URL{Scheme: a.upstream.Scheme, Host: a.upstream.Host, Path: path, RawPath: escaped,
+		RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}
 }
 
 func (a *Address) hideUpstream(response *http.Response, local string) {
