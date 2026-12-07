@@ -3,7 +3,7 @@
 # covers: api.sock request
 # expects: a request over api.sock goes on over HTTPS to the service named by the Host header, with its method, path, query and body, and the answer comes back (README.md: ## Using it; internal/api/api.go: send, roundTrip) -> Send on
 # expects: the caller's Authorization and Cookie headers are dropped and the login's Authorization is added (internal/forward/relay.go: Outgoing, outgoingHeader) -> Strip request headers
-# expects: the caller's Forwarded and X-Forwarded- headers are dropped (internal/forward/relay.go: outgoingHeader) -> Strip request headers
+# expects: the caller's Forwarded, X-Forwarded-For, X-Forwarded-Host and X-Forwarded-Proto headers are dropped (internal/forward/relay.go: outgoingHeader) -> Strip request headers
 # expects: every Foblet- header of the caller is dropped (internal/forward/relay.go: outgoingHeader) -> Strip request headers
 # expects: the headers named by Connection and the hop-by-hop headers are dropped (internal/forward/relay.go: dropHopByHop, hopByHop) -> Strip request headers
 # expects: the service is asked for plain answers with Accept-Encoding identity, whatever the caller asked (internal/forward/relay.go: outgoingHeader) -> Strip request headers

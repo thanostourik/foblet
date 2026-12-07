@@ -9,7 +9,7 @@
 # expects: git over HTTPS needs nothing: repos keep their remote URLs, with no stored token (README.md:   **git over HTTPS:** nothing to do. Repos keep their remote URLs. Remove the old token from `~/.git-credentials`.) -> Git over the address
 # expects: git push of a pack over 1 MiB and git fetch work through the local address, and the service gets the pushed commit (README.md:   **git over HTTPS:** nothing to do. Repos keep their remote URLs. Remove the old token from `~/.git-credentials`.) -> Git push and fetch
 # expects: the caller's Authorization and Cookie are dropped, so only the entry's login reaches the service (internal/address/address.go: addLogin, internal/forward/relay.go: Outgoing, outgoingHeader) -> Basic login
-# expects: the caller's Forwarded and X-Forwarded- headers are dropped (internal/forward/relay.go: outgoingHeader) -> Basic login
+# expects: the caller's Forwarded, X-Forwarded-For, X-Forwarded-Host and X-Forwarded-Proto headers are dropped (internal/forward/relay.go: outgoingHeader) -> Basic login
 # expects: a request goes to the upstream's host, with its path and query, and under the upstream's own path when it has one, escapes kept, an encoded slash at its end too (internal/address/address.go: addLogin, basePath) -> Basic login, Entry per upstream
 # expects: the service is asked for plain answers, whatever the caller accepts (internal/address/address.go: addLogin, internal/forward/relay.go: outgoingHeader) -> Basic login
 # expects: an error of the address is answered 502 with foblet's message (internal/address/address.go: New) -> Unreachable upstream, Missing entry

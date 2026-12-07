@@ -8,6 +8,7 @@
 # expects: TRACE and CONNECT are not forwarded and are answered 405 (internal/address/address.go: New) -> Refuse TRACE and CONNECT
 # expects: a request with an Origin header or a Sec-Fetch-Site header is refused with 403 (internal/address/address.go: New) -> Refuse browser request
 # expects: a request with an absolute URI is refused with 400 (internal/address/address.go: New) -> Refuse absolute URI
+# expects: OPTIONS * is answered 200 by the local address itself and not forwarded, so it never carries the login outside an upstream's path (internal/address/address.go: New) -> Refuse absolute URI
 # expects: a request whose Host is not a local name is refused with 403 (internal/address/address.go: New) -> Refuse foreign Host
 # expects: localhost in any letter case and every loopback IP, with or without a port, are local names (internal/address/address.go: isLocalName) -> Accept local names
 # expects: 0.0.0.0, a name that only starts with localhost and any other name are not local names (internal/address/address.go: isLocalName) -> Refuse foreign Host
@@ -83,11 +84,14 @@ status_is fetchsite 403
 grep -q 'a local address is for programs, not for pages in a browser' "$EVIDENCE/fetchsite.txt"
 stub requests "$host" | jq -e 'all(.[]; .path != "/origin" and .path != "/fetchsite")' > /dev/null
 
-step "Refuse absolute URI" "A request line with a full URL, as a proxy client sends, is refused with 400."
+step "Refuse absolute URI" "A request line with a full URL, as a proxy client sends, is refused with 400; OPTIONS *, which has no path, is answered without being forwarded."
 get absolute --request-target "http://127.0.0.1:7412/absolute" "$local/"
 status_is absolute 400
 grep -q 'a local address is not a proxy: send the path only' "$EVIDENCE/absolute.txt"
 stub requests "$host" | jq -e 'all(.[]; .path != "/absolute")' > /dev/null
+get star -X OPTIONS --request-target '*' "$local/"
+status_is star 200
+stub requests "$host" | jq -e 'all(.[]; .method != "OPTIONS")' > /dev/null
 
 step "Accept local names" "localhost in any letter case and loopback IPs, with or without a port, are accepted in the Host header."
 n=0
