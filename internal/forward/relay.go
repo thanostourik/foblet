@@ -5,13 +5,29 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
 var hopByHop = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
 	"Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
 
-func OutgoingHeader(in http.Header) http.Header {
+func Outgoing(r *http.Request, target *url.URL) *http.Request {
+	body := r.Body
+	// the transport closes the body when it cannot reach the service, and closing the caller's
+	// body waits for the data a caller holds back until it is told 100 Continue
+	if body != nil && body != http.NoBody {
+		body = keptOpen{body}
+	}
+	return (&http.Request{Method: r.Method, URL: target, Header: outgoingHeader(r.Header),
+		Body: body, ContentLength: r.ContentLength}).WithContext(r.Context())
+}
+
+type keptOpen struct{ io.Reader }
+
+func (keptOpen) Close() error { return nil }
+
+func outgoingHeader(in http.Header) http.Header {
 	out := in.Clone()
 	dropHopByHop(out)
 	for name := range out {
@@ -19,8 +35,9 @@ func OutgoingHeader(in http.Header) http.Header {
 			delete(out, name)
 		}
 	}
-	out.Del("Authorization")
-	out.Del("Cookie")
+	for _, name := range []string{"Authorization", "Cookie", "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+		out.Del(name)
+	}
 	// plain answers, so that the login can be blanked out of them
 	out.Set("Accept-Encoding", "identity")
 	return out
@@ -53,6 +70,7 @@ func Relay(w http.ResponseWriter, response *http.Response) {
 	}
 	w.WriteHeader(response.StatusCode)
 	flusher := http.NewResponseController(w)
+	flusher.Flush()
 	buffer := make([]byte, 32<<10)
 	for {
 		n, err := response.Body.Read(buffer)

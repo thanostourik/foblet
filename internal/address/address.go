@@ -154,11 +154,13 @@ func (a *Address) Stop() {
 }
 
 func (a *Address) addLogin(r *http.Request) (*http.Response, error) {
-	target := &url.URL{Scheme: a.upstream.Scheme, Host: a.upstream.Host, Path: strings.TrimRight(a.upstream.Path, "/") + r.URL.Path,
-		RawPath: a.basePath() + r.URL.EscapedPath(), RawQuery: r.URL.RawQuery}
-	out := (&http.Request{Method: r.Method, URL: target, Header: forward.OutgoingHeader(r.Header),
-		Body: r.Body, ContentLength: r.ContentLength}).WithContext(r.Context())
-	response, secrets, err := a.login.RoundTrip(out, a.send)
+	escaped := a.basePath() + r.URL.EscapedPath()
+	path, err := url.PathUnescape(escaped)
+	if err != nil {
+		return nil, err
+	}
+	target := &url.URL{Scheme: a.upstream.Scheme, Host: a.upstream.Host, Path: path, RawPath: escaped, RawQuery: r.URL.RawQuery}
+	response, secrets, err := a.login.RoundTrip(forward.Outgoing(r, target), a.send)
 	if err != nil {
 		return nil, forward.HideInError(err, secrets...)
 	}

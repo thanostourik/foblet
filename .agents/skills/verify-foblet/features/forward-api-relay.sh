@@ -2,10 +2,11 @@
 # touches: internal/api/api.go internal/forward/hide.go internal/forward/relay.go
 # covers: api.sock request
 # expects: a request over api.sock goes on over HTTPS to the service named by the Host header, with its method, path, query and body, and the answer comes back (README.md: ## Using it; internal/api/api.go: send, roundTrip) -> Send on
-# expects: the caller's Authorization and Cookie headers are dropped and the login's Authorization is added (internal/forward/relay.go: OutgoingHeader) -> Strip request headers
-# expects: every Foblet- header of the caller is dropped (internal/forward/relay.go: OutgoingHeader) -> Strip request headers
+# expects: the caller's Authorization and Cookie headers are dropped and the login's Authorization is added (internal/forward/relay.go: Outgoing, outgoingHeader) -> Strip request headers
+# expects: the caller's Forwarded and X-Forwarded- headers are dropped (internal/forward/relay.go: outgoingHeader) -> Strip request headers
+# expects: every Foblet- header of the caller is dropped (internal/forward/relay.go: outgoingHeader) -> Strip request headers
 # expects: the headers named by Connection and the hop-by-hop headers are dropped (internal/forward/relay.go: dropHopByHop, hopByHop) -> Strip request headers
-# expects: the service is asked for plain answers with Accept-Encoding identity, whatever the caller asked (internal/forward/relay.go: OutgoingHeader) -> Strip request headers
+# expects: the service is asked for plain answers with Accept-Encoding identity, whatever the caller asked (internal/forward/relay.go: outgoingHeader) -> Strip request headers
 # expects: a host behind a front login gets the front login too (README.md: ## Using it; internal/api/api.go: send) -> Front login
 # expects: the front login is blanked out of the answer, as the secret and as its Basic value (internal/api/api.go: send, internal/forward/hide.go: HideSecrets) -> Front login
 # expects: a front login that an error quotes is blanked out of that error (internal/api/api.go: send, internal/forward/hide.go: HideInError) -> Hide front login in error
@@ -57,14 +58,16 @@ status_is send 200
 body send | jq -e --arg h "$h" '.method == "POST" and .path == "/p/q" and .query == "x=1" and .body == "verify-relay-body" and .host == $h' > /dev/null
 stub requests "$h" | jq -e --arg a "Basic $b64" '.[-1] | .path == "/p/q?x=1" and .method == "POST" and .headers.Authorization == [$a]' > /dev/null
 
-step "Strip request headers" "Authorization, Cookie, Foblet- and hop-by-hop headers of the caller do not reach the service, and it is asked for identity encoding."
+step "Strip request headers" "Authorization, Cookie, Forwarded, X-Forwarded-, Foblet- and hop-by-hop headers of the caller do not reach the service, and it is asked for identity encoding."
 api -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h" -H 'Authorization: Bearer verify-caller-token' -H 'Cookie: c=1' -H 'Foblet-Extra: z' \
   -H 'Connection: close, X-Hop' -H 'X-Hop: 1' -H 'Keep-Alive: 5' -H 'TE: trailers' -H 'Proxy-Authorization: Basic eDp5' -H 'Accept-Encoding: gzip' -H 'X-Keep: yes' \
+  -H 'Forwarded: for=192.0.2.1' -H 'X-Forwarded-For: 192.0.2.1' -H 'X-Forwarded-Host: evil.example.com' -H 'X-Forwarded-Proto: http' \
   "http://$h/headers" > "$EVIDENCE/headers.txt"
 status_is headers 200
 stub requests "$h" | jq -c '.[-1].headers' > "$EVIDENCE/seen-headers.json"
 jq -e --arg a "Basic $b64" '.Authorization == [$a] and (has("Cookie") | not)' "$EVIDENCE/seen-headers.json" > /dev/null
 jq -e '[keys[] | select(startswith("Foblet-"))] | length == 0' "$EVIDENCE/seen-headers.json" > /dev/null
+jq -e '[keys[] | select(. == "Forwarded" or startswith("X-Forwarded-"))] | length == 0' "$EVIDENCE/seen-headers.json" > /dev/null
 jq -e '(has("X-Hop") | not) and (has("Keep-Alive") | not) and (has("Te") | not) and (has("Proxy-Authorization") | not)' "$EVIDENCE/seen-headers.json" > /dev/null
 jq -e '.["Accept-Encoding"] == ["identity"] and .["X-Keep"] == ["yes"]' "$EVIDENCE/seen-headers.json" > /dev/null
 

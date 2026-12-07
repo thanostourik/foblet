@@ -290,6 +290,11 @@ func echo(w http.ResponseWriter, r *http.Request, body []byte) {
 			w.Header()["Content-Type"] = nil
 		}
 		w.WriteHeader(status)
+		// wait=<ms> sends the headers at once and the body only after that many milliseconds
+		if ms, err := strconv.Atoi(q.Get("wait")); err == nil && ms > 0 {
+			w.(http.Flusher).Flush()
+			time.Sleep(time.Duration(ms) * time.Millisecond)
+		}
 		// split=<n> sends the first n bytes, then the rest 300 ms later, as two separate writes
 		if n, err := strconv.Atoi(q.Get("split")); err == nil && n > 0 && n < len(text[0]) {
 			io.WriteString(w, text[0][:n])

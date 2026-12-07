@@ -176,8 +176,7 @@ func (s *Server) loginFor(name string, kind forward.Kind, base *url.URL) forward
 }
 
 func (s *Server) send(r *http.Request, to route) (*http.Response, error) {
-	out := (&http.Request{Method: r.Method, URL: to.target, Header: forward.OutgoingHeader(r.Header),
-		Body: r.Body, ContentLength: r.ContentLength}).WithContext(r.Context())
+	out := forward.Outgoing(r, to.target)
 	var secrets []string
 	send := s.roundTrip
 	if to.front != nil {
