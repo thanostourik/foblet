@@ -1,12 +1,14 @@
 package forward
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 )
 
 var hopByHop = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
@@ -17,15 +19,28 @@ func Outgoing(r *http.Request, target *url.URL) *http.Request {
 	// the transport closes the body when it cannot reach the service, and closing the caller's
 	// body waits for the data a caller holds back until it is told 100 Continue
 	if body != nil && body != http.NoBody {
-		body = keptOpen{body}
+		kept := &keptOpen{source: body}
+		// the transport's writer can outlive the handler, and must not read the body after it
+		context.AfterFunc(r.Context(), func() { kept.done.Store(true) })
+		body = kept
 	}
 	return (&http.Request{Method: r.Method, URL: target, Header: outgoingHeader(r.Header), Body: body,
 		ContentLength: r.ContentLength, ProtoMajor: r.ProtoMajor, ProtoMinor: r.ProtoMinor}).WithContext(r.Context())
 }
 
-type keptOpen struct{ io.Reader }
+type keptOpen struct {
+	source io.Reader
+	done   atomic.Bool
+}
 
-func (keptOpen) Close() error { return nil }
+func (k *keptOpen) Read(into []byte) (int, error) {
+	if k.done.Load() {
+		return 0, http.ErrBodyReadAfterClose
+	}
+	return k.source.Read(into)
+}
+
+func (*keptOpen) Close() error { return nil }
 
 func outgoingHeader(in http.Header) http.Header {
 	out := in.Clone()

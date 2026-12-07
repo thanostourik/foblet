@@ -16,6 +16,7 @@
 # expects: the login is blanked out of the answer when the service sends it back (internal/address/address.go: addLogin) -> Basic login, Bearer login
 # expects: an upstream that cannot be reached is answered with "could not reach" and its host (internal/address/address.go: send) -> Unreachable upstream
 # expects: an upstream that cannot be reached is answered at once, also to an upload that waits for 100 Continue (internal/forward/relay.go: Outgoing, Close) -> Unreachable upstream
+# expects: the caller's body is not read once its request is over, even by a send still running (internal/forward/relay.go: Outgoing, Read) -> not driven: it needs the transport's writer to still be reading when the handler returns, a timing no step can arrange
 # expects: a request for an address whose entry does not exist is refused with that error, and nothing is sent (internal/forward/login.go: RoundTrip, internal/address/address.go: addLogin) -> Missing entry
 
 a=verify-forward-address-login.example.com
