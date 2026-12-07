@@ -186,7 +186,12 @@ func remoteIP(r *http.Request) string {
 
 func (s *stub) serve(w http.ResponseWriter, r *http.Request) {
 	host := hostOf(r)
-	body, _ := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+	// unread=<code> answers that status at once, without reading the body, as a server refusing an upload does
+	refusal, refuseErr := strconv.Atoi(r.URL.Query().Get("unread"))
+	var body []byte
+	if refuseErr != nil {
+		body, _ = io.ReadAll(io.LimitReader(r.Body, 32<<20))
+	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	shown := string(body)
 	if len(shown) > 4096 {
@@ -196,6 +201,18 @@ func (s *stub) serve(w http.ResponseWriter, r *http.Request) {
 	s.requests[host] = append(s.requests[host], seen{Time: time.Now().UTC().Format(time.RFC3339Nano), From: remoteIP(r),
 		Method: r.Method, Path: r.URL.RequestURI(), Headers: r.Header.Clone(), Body: shown})
 	s.mu.Unlock()
+	if refuseErr == nil {
+		// Go's HTTP/1.1 server holds such an answer back until the body arrives, so write it on the connection itself
+		if hijacker, can := w.(http.Hijacker); can {
+			if conn, _, err := hijacker.Hijack(); err == nil {
+				fmt.Fprintf(conn, "HTTP/1.1 %d %s\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", refusal, http.StatusText(refusal))
+				conn.Close()
+				return
+			}
+		}
+		w.WriteHeader(refusal)
+		return
+	}
 	switch {
 	case host == githubAPI || host == "github.com":
 		s.github(w, r, host)

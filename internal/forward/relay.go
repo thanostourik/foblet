@@ -19,8 +19,8 @@ func Outgoing(r *http.Request, target *url.URL) *http.Request {
 	if body != nil && body != http.NoBody {
 		body = keptOpen{body}
 	}
-	return (&http.Request{Method: r.Method, URL: target, Header: outgoingHeader(r.Header),
-		Body: body, ContentLength: r.ContentLength}).WithContext(r.Context())
+	return (&http.Request{Method: r.Method, URL: target, Header: outgoingHeader(r.Header), Body: body,
+		ContentLength: r.ContentLength, ProtoMajor: r.ProtoMajor, ProtoMinor: r.ProtoMinor}).WithContext(r.Context())
 }
 
 type keptOpen struct{ io.Reader }

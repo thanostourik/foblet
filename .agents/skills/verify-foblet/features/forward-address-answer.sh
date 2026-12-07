@@ -18,6 +18,7 @@
 # expects: the trailers of the service's answer are not passed back (internal/forward/relay.go: Relay) -> Drop trailers and 1xx
 # expects: the 1xx answers the service sends before its answer, and their headers, are not passed back (internal/forward/relay.go: Relay) -> Drop trailers and 1xx
 # expects: the answer's status and headers reach the caller as soon as they arrive, before a slow body (internal/forward/relay.go: Relay) -> Headers before a slow body
+# expects: an upload with Expect: 100-continue that the service refuses before reading it is answered with the refusal, and the caller is never told to send the body (internal/forward/relay.go: Outgoing) -> Refused upload
 # expects: a login split over two reads of the answer is still blanked out (internal/forward/hide.go: Read, ready) -> Hide split login
 # expects: an answer's end that only looks like the start of the login is passed on at the end of the answer (internal/forward/hide.go: Read, ready) -> Keep a login-like end
 # expects: a login of fewer than 8 characters is not blanked out (internal/forward/hide.go: hidden; README.md:   **A login is only blanked out of an answer when it comes back exactly as it was sent,** and only if the secret has 8 characters or more. A service that sends it back in another form, for example inside a longer encoded text, gives it away.) -> Short login
@@ -153,8 +154,14 @@ get slow 7413 /slow --data-urlencode 'body=slow-body' --data-urlencode 'wait=400
 read -r first total <<< "$(tail -n 1 "$EVIDENCE/slow.txt")"
 status_is slow 200
 grep -q '^slow-body' "$EVIDENCE/slow.txt"
-test "${first%.*}" -lt 3
-test "${total%.*}" -ge 4
+awk -v first="$first" -v total="$total" 'BEGIN { exit !(total - first >= 3) }'
+
+step "Refused upload" "A 1 MiB upload with Expect: 100-continue that the service answers 401 without reading it gets the 401, and no 100 Continue."
+box dev sh -c 'head -c 1048576 /dev/zero > /tmp/verify-answer-upload.bin'
+box dev curl -s -i --max-time 15 --expect100-timeout 10 -H 'Expect: 100-continue' --data-binary @/tmp/verify-answer-upload.bin "http://127.0.0.1:7413/upload?unread=401" > "$EVIDENCE/refused-upload.txt"
+head -n 1 "$EVIDENCE/refused-upload.txt" | grep -q ' 401 '
+if grep -q '100 Continue' "$EVIDENCE/refused-upload.txt"; then exit 1; fi
+stub requests "$h1" | jq -e 'any(.[]; .path == "/upload?unread=401")' > /dev/null
 
 step "Hide split login" "A service that sends the login in two writes, split inside it, still has it blanked out."
 get split 7412 /split --data-urlencode "body=AAAA$secret""BBBB" --data-urlencode 'split=9'
