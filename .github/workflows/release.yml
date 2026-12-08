@@ -1,8 +1,12 @@
 name: release
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version: vX.Y.Z or vX.Y.Z-rc.N"
+        required: true
+        type: string
 
 jobs:
   release:
@@ -10,6 +14,8 @@ jobs:
     environment: release
     permissions:
       contents: write
+    env:
+      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -18,10 +24,15 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Check the tag
+      - name: Check the version
         run: |
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$ ]]; then
-            echo "::error::$GITHUB_REF_NAME is not a version foblet update understands: use vX.Y.Z or vX.Y.Z-rc.N"
+          if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$ ]]; then
+            echo "::error::$VERSION is not a version foblet update understands: use vX.Y.Z or vX.Y.Z-rc.N"
+            exit 1
+          fi
+          existing=$(git ls-remote --tags origin "refs/tags/$VERSION")
+          if [ -n "$existing" ]; then
+            echo "::error::$VERSION is already released"
             exit 1
           fi
 
@@ -37,12 +48,12 @@ jobs:
         run: |
           for arch in amd64 arm64; do
             CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath \
-              -ldflags "-s -w -X github.com/thanostourik/foblet/internal/cli.version=$GITHUB_REF_NAME" \
+              -ldflags "-s -w -X github.com/thanostourik/foblet/internal/cli.version=$VERSION" \
               -o dist/foblet-linux-$arch .
           done
           reported=$(dist/foblet-linux-amd64 version)
-          if [ "$reported" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::foblet-linux-amd64 says it is version $reported, not $GITHUB_REF_NAME"
+          if [ "$reported" != "$VERSION" ]; then
+            echo "::error::foblet-linux-amd64 says it is version $reported, not $VERSION"
             exit 1
           fi
           cd dist
@@ -64,4 +75,4 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+        run: gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
