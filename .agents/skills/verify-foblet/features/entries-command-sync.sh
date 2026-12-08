@@ -8,6 +8,7 @@
 # expects: output over 16 MB fails the run (README.md:   It prints the entries on standard output, as JSON, at most 16 MB:; internal/source/command/command.go: Fetch) -> Failure keeps items
 # expects: standard error beyond 64 KB keeps its last 64 KB, so status still shows the last line, and the run goes on (README.md:   seconds: foblet keeps what it fetched last, and `foblet status` shows the last line the program wrote on standard error. The last 64 KB it writes on standard error go to foblet's journal (`journalctl -u foblet`), one line at a time.; internal/source/command/command.go: Write) -> Failure keeps items
 # expects: a program that exits 0 and leaves a child holding its output still gives its entries (internal/source/command/command.go: Fetch) -> Child holding output
+# expects: whatever the program leaves running in its process group is stopped when it ends (README.md:   When it ends, foblet stops whatever it left running in its process group, so a helper that should keep running must start a session of its own (`setsid`).; internal/source/command/command.go: Fetch) -> Child holding output
 # expects: the program is checked again before each run, and one that others can now change is not run (internal/source/command/command.go: CheckProgram) -> Changeable program is not run
 
 name=verify-entries-command-sync
@@ -57,9 +58,11 @@ box root sh -c "head -c 17000000 /dev/zero | tr '\\0' ' ' > /usr/local/share/ver
 wait_for 20 status_has status-big.txt "PROBLEM: the last fetch failed: the source program $program printed more than 16 MB"
 has_item "$h-login"
 items "$(login "$h-login" secret-2)"
-box root sh -c "head -c 200000 /dev/zero | tr '\\0' 'x' > /usr/local/share/verify-source/$name/stderr"
+box root sh -c "for i in \$(seq -w 1 100); do printf 'verify-err-%s %0990d\\n' \$i 0; done > /usr/local/share/verify-source/$name/stderr"
 wait_for 20 status_has status-long-stderr.txt "$program, 1 entry, fetched"
 if grep -q PROBLEM "$EVIDENCE/status-long-stderr.txt"; then echo "a long stderr failed the run"; exit 1; fi
+wait_for 10 sh -c "box root journalctl -u foblet -o cat > '$EVIDENCE/journal-long-stderr.txt'; grep -q '^command: verify-err-100 ' '$EVIDENCE/journal-long-stderr.txt'"
+if grep -q '^command: verify-err-001 ' "$EVIDENCE/journal-long-stderr.txt"; then echo "stderr before its last 64 KB reached the journal"; exit 1; fi
 box root sh -c "printf '\\nverify last words\\n' >> /usr/local/share/verify-source/$name/stderr"
 source-program exit "$name" 1
 wait_for 20 status_has status-long-stderr-failed.txt "PROBLEM: the last fetch failed: the source program $program failed: verify last words"
@@ -87,11 +90,12 @@ wait_for 20 status_has status-refused.txt "PROBLEM: the last fetch failed: the s
 grep -q "^command    $program, 0 entries" "$EVIDENCE/status-refused.txt"
 if listing | grep -q '^command '; then echo "the list still holds the program's items"; exit 1; fi
 
-step "Child holding output" "A program that prints a new item, exits 0 and leaves a child holding its output for 5 s still gives its entries, with no problem in status."
+step "Child holding output" "A program that prints a new item, exits 0 and leaves a child holding its output for 30 s still gives its entries, with no problem in status, and the child is stopped instead of piling up."
 items "$(login "$h-login" secret-2),{\"name\":\"$h-lingered\",\"note\":\"n\"}"
 source-program exit "$name" 0
 source-program stderr "$name" ''
-source-program linger "$name" 5
+source-program linger "$name" 30
 wait_for 20 sh -c "box dev foblet status > '$EVIDENCE/status-linger.txt'; grep -q '^command    $program, 2 entries, fetched' '$EVIDENCE/status-linger.txt' && ! grep -q PROBLEM '$EVIDENCE/status-linger.txt'"
 has_item "$h-lingered"
+wait_for 10 sh -c 'test "$(box root pgrep -c -u foblet)" -eq 1'
 source-program linger "$name" 0

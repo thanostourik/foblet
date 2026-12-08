@@ -89,8 +89,9 @@ func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 		return nil, 0, fmt.Errorf("the source program %s cannot be started: %w", program, err)
 	}
 	err = run.Wait()
+	_ = syscall.Kill(-run.Process.Pid, syscall.SIGKILL)
 	lastLine := ""
-	for _, line := range strings.Split(stderr.String(), "\n") {
+	for _, line := range strings.Split(stderr.kept.String(), "\n") {
 		if line = strings.TrimSpace(line); line != "" {
 			log.Printf("command: %s", line)
 			lastLine = line
@@ -174,14 +175,14 @@ func (b *headBuffer) Write(data []byte) (int, error) {
 }
 
 type tailBuffer struct {
-	bytes.Buffer
+	kept  bytes.Buffer
 	limit int
 }
 
 func (b *tailBuffer) Write(data []byte) (int, error) {
-	b.Buffer.Write(data)
-	if over := b.Len() - b.limit; over > 0 {
-		b.Next(over)
+	b.kept.Write(data)
+	if over := b.kept.Len() - b.limit; over > 0 {
+		b.kept.Next(over)
 	}
 	return len(data), nil
 }

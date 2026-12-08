@@ -7,8 +7,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/thanostourik/foblet/internal/config"
@@ -49,7 +52,9 @@ func connectSource(settings any) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	interrupted, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(interrupted, time.Minute)
 	defer cancel()
 	if err := probe.Refresh(ctx); err != nil {
 		return fmt.Errorf("nothing was saved: %w", err)
@@ -197,10 +202,10 @@ func connectCommand(args []string) error {
 			return err
 		}
 	}
-	if _, err := command.CheckProgram(*program); err != nil {
+	settings := command.Settings{Type: "command", Program: filepath.Clean(*program)}
+	if _, err := command.CheckProgram(settings.Program); err != nil {
 		return err
 	}
-	settings := command.Settings{Type: "command", Program: filepath.Clean(*program)}
 	if *secretFile != "" {
 		if settings.Secret, err = readSecretFile(*secretFile); err != nil {
 			return err
