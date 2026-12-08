@@ -67,7 +67,8 @@ type account struct {
 	Device     string                  `json:"device"`
 	Orgs       map[string]organization `json:"orgs"`
 
-	token string
+	token  string
+	master []byte
 }
 
 type item struct {
@@ -180,6 +181,13 @@ func uuid() string {
 }
 
 func (a *account) masterKey() []byte {
+	if a.master == nil {
+		a.master = a.deriveMasterKey()
+	}
+	return a.master
+}
+
+func (a *account) deriveMasterKey() []byte {
 	salt := strings.ToLower(strings.TrimSpace(a.Email))
 	if a.KDF == 1 {
 		hashed := sha256.Sum256([]byte(salt))
@@ -268,6 +276,7 @@ func register(ctx context.Context, email, kdf string) error {
 func (a *account) changePassword(ctx context.Context) error {
 	oldHash := a.passwordHash()
 	a.Password = base64.RawURLEncoding.EncodeToString(randomBytes(18))
+	a.master = nil
 	master := a.masterKey()
 	enc, _ := hkdf.Expand(sha256.New, master, "enc", 32)
 	mac, _ := hkdf.Expand(sha256.New, master, "mac", 32)

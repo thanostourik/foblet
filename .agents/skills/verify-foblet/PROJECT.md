@@ -47,7 +47,7 @@ Isolation level: full. Each run owns a Docker network with no way out (`--intern
   gone. `bin/doctor.sh` checks the labels, that MariaDB, Passbolt, Vaultwarden and the stub run and answer, the admin account, and
   that the run's foblet runs. `bin/after-feature.sh` removes the feature's boxes.
 - Memory limits (about 1.5 times the use after 30 boxes at once each set up a Passbolt account and five Jira calls):
-  MariaDB 512 MB (302 used, tmpfs data included), Passbolt 256 MB (127), Vaultwarden 128 MB (about 20), stub 256 MB (12 idle; it holds each request body, up to 32 MB, while it answers, so parallel big uploads need room), each box 128 MB (21).
+  MariaDB 512 MB (302 used, tmpfs data included), Passbolt 256 MB (127), Vaultwarden 128 MB (about 20), stub 512 MB (12 idle; it holds each request body, up to 32 MB, while it answers, so parallel big uploads need room, and each `vwadmin` run for an Argon2id account takes 64 MB), each box 128 MB (21).
 
 ## Sign-in and data
 

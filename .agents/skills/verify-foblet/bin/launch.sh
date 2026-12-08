@@ -106,7 +106,7 @@ fi
 vaultwarden_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$prefix-vaultwarden")
 
 passbolt_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$prefix-passbolt")
-stub_memory=256m
+stub_memory=512m
 stub_version=$tools_hash-$stub_memory-$(sha256sum "$VERIFY_SKILL/tools/box/Dockerfile" | cut -c 1-8)-$passbolt_ip-$vaultwarden_ip
 if [[ "$(docker inspect -f '{{index .Config.Labels "verify-foblet.stub"}}' "$prefix-stub" 2> /dev/null)" != "$stub_version" ]] || ! running "$prefix-stub"; then
   docker rm -f "$prefix-stub" > /dev/null 2>&1 || true
