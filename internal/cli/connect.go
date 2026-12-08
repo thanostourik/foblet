@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -78,10 +79,14 @@ func connectSource(settings any) error {
 	if err := call(http.MethodGet, "/status", &now); err != nil {
 		return err
 	}
-	if now.Source != nil && now.Source.Error != "" {
-		return fmt.Errorf("the service cannot use it, though: %s", now.Source.Error)
+	switch {
+	case now.Source == nil || now.Source.Error == "":
+		return nil
+	case now.Source.Waiting:
+		fmt.Println("The service is still on its first fetch from it: foblet status shows how that went.")
+		return nil
 	}
-	return nil
+	return fmt.Errorf("the service cannot use it, though: %s", now.Source.Error)
 }
 
 func connectPassbolt(args []string) error {
@@ -214,6 +219,9 @@ func connectCommand(args []string) error {
 		if *program, err = ask("Full path of the source program: "); err != nil {
 			return err
 		}
+	}
+	if slices.Contains(strings.Split(*program, "/"), "..") {
+		return fmt.Errorf("give the source program's path without \"..\", not %q", *program)
 	}
 	settings := command.Settings{Type: "command", Program: filepath.Clean(*program)}
 	if _, err := command.CheckProgram(settings.Program); err != nil {

@@ -43,6 +43,7 @@ type Status struct {
 	Unreadable int
 	Refreshed  time.Time
 	Error      string
+	Waiting    bool
 }
 
 type Source struct {
@@ -230,6 +231,7 @@ func (s *Source) Status() Status {
 		status.Error = s.err.Error()
 	case s.refreshed.IsZero():
 		status.Error = s.notYet().Error()
+		status.Waiting = !s.Attempted()
 	}
 	return status
 }

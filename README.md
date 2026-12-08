@@ -228,7 +228,7 @@ Connects foblet to a password manager it does not include, through a program tha
 entries. The program's calling convention is below, under
 [A password manager foblet does not include](#a-password-manager-foblet-does-not-include).
 
-- `--program`: the program's full path. Only a program that root alone can change is accepted:
+- `--program`: the program's full path, without `..`. Only a program that root alone can change is accepted:
   root must own it, every folder above it and every symbolic link on the way to it, and nobody
   else may write to them. foblet checks this again before each run, and runs the file it checked.
 - `--secret-file`: an optional secret, such as the password manager's token, saved in the store
