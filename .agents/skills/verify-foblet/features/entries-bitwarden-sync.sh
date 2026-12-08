@@ -7,7 +7,7 @@
 # expects: an item moved to the trash is dropped at the next fetch (internal/source/bitwarden/bitwarden.go: read) -> Trash drops item
 # expects: an access token the server no longer takes is replaced by a new login, and the fetch goes on (internal/source/bitwarden/bitwarden.go: Fetch, internal/source/bitwarden/bitwarden.go: unauthorized) -> Master password changed keeps items
 # expects: a sync refused right after a new login is a refusal (internal/source/bitwarden/bitwarden.go: Fetch, internal/source/bitwarden/bitwarden.go: logIn) -> Deleted account drops items
-# expects: before the first fetch has worked, foblet tries again after the short retry during its first minute (/source/source.go: Run) -> Retry before first fetch
+# expects: before the first fetch has worked, foblet tries again after the short retry during its first minute (internal/source/source.go: Run) -> Retry before first fetch
 # expects: a refused login is tried again only at the next refresh, even before the first fetch has worked, so foblet does not hammer the login (internal/source/source.go: Run) -> Refused login waits
 
 t=$(date +%s)
