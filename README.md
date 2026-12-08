@@ -18,8 +18,9 @@ credential itself. It starts at boot, so everything works after a reboot with no
   name (`ssh-key`), and holds an optional username, a secret, and an optional note.
 - **The store.** foblet's own folder of entries, `/var/lib/foblet/`. Only the foblet user and root
   can open it.
-- **A source.** A password manager that foblet fetches entries from: Passbolt, or Bitwarden (its
-  cloud, or a self-hosted Bitwarden or Vaultwarden). One is connected at a time.
+- **A source.** A password manager that foblet fetches entries from: Passbolt, Bitwarden (its
+  cloud, or a self-hosted Bitwarden or Vaultwarden), or a program of your own for any other. One
+  is connected at a time.
 - **The lookup.** Whatever needs a credential asks for the entry by its address or name. foblet
   looks in the store first, then in the connected source, and uses the first match.
 - **The signer.** An SSH agent at `/run/foblet/ssh.sock`. It lists its keys and signs with them.
@@ -180,15 +181,16 @@ files you read from when you are done. The service uses a new or changed entry a
 
 ### `sudo foblet rm <address or name>`
 
-Removes an entry from the store. If Passbolt has an entry for the same address or name, that one
-is used from then on.
+Removes an entry from the store. If the connected source has an entry for the same address or
+name, that one is used from then on.
 
 ### `sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]`
 
 Connects foblet to one Passbolt account: the server's address, the account's private key (the
 recovery kit file that Passbolt gave you at setup), and the passphrase of that key. foblet logs in
-once to check them. If the login fails, nothing is saved. On a terminal it asks for what you did
-not give.
+once to check them. If the login fails, nothing is saved. If the service then cannot fetch with
+it, `connect` says so and exits with an error, and the account stays saved. On a terminal it asks
+for what you did not give.
 
 ```sh
 sudo foblet connect passbolt --url https://passbolt.example.com --key-file /root/passbolt-key.asc --passphrase-file /root/passbolt-pass.txt
@@ -211,7 +213,8 @@ Vaultwarden. It replaces the connected source, Passbolt too.
   foblet needs it to decrypt them. The server never sees it.
 
 foblet logs in once and decrypts the account's items to check them. If that fails, nothing is
-saved. On a terminal it asks for what you did not give.
+saved. If the service then cannot fetch with it, `connect` says so and exits with an error, and the
+account stays saved. On a terminal it asks for what you did not give.
 
 ```sh
 sudo foblet connect bitwarden --url https://vault.example.com --client-id user.0e5e3f7c-… \
@@ -220,6 +223,26 @@ sudo foblet connect bitwarden --url https://vault.example.com --client-id user.0
 
 The API key and master password are saved in the store, so the service can log in after a
 reboot. Each machine shows as a device named `foblet` in the account's devices.
+
+### `sudo foblet connect command [--program <path>] [--secret-file <file>]`
+
+Connects foblet to a password manager it does not include, through a program that prints the
+entries. The program's calling convention is below, under
+[A password manager foblet does not include](#a-password-manager-foblet-does-not-include).
+
+- `--program`: the program's full path, without `..`. Only a program that root alone can change is accepted:
+  root must own it, every folder above it and every symbolic link on the way to it, and nobody
+  else may write to them. foblet checks this again before each run, and runs the file it checked.
+- `--secret-file`: an optional secret, such as the password manager's token, saved in the store
+  and given to the program on standard input at each run.
+
+foblet runs the program once to check it. If it fails, nothing is saved. Then the service fetches
+with it, inside its sandbox: if that fails, `connect` says so and exits with an error, and the
+source stays saved.
+
+```sh
+sudo foblet connect command --program /usr/local/lib/foblet/sources/example --secret-file /root/example-token.txt
+```
 
 ### `sudo foblet apply`
 
@@ -452,6 +475,46 @@ reached, foblet keeps using what it fetched last. If it refuses the API key, for
 key was rotated or the account was deleted, foblet drops what it fetched. If the master password was
 changed, foblet keeps what it fetched last, and `foblet status` says the master password does
 not unlock the account: run `foblet connect bitwarden` again.
+
+## A password manager foblet does not include
+
+A program installed by root can give foblet the entries of any password manager, the way git
+credential helpers give git its logins. foblet runs it when the service starts and every minute,
+and treats what it prints like the items of any other source: the same lookup, `list` and
+`status`.
+
+- foblet runs `<program> list` as the foblet user, in `/`, with only `PATH` in its environment
+  and the saved secret on standard input. It runs inside the service's sandbox: the files are
+  read-only except a private `/tmp`, and `/home` is hidden. It must finish within 30 seconds.
+  When it ends, foblet stops whatever it left running in its process group, so a helper that
+  should keep running must start a session of its own (`setsid`).
+- It prints the entries on standard output, as JSON, at most 16 MB:
+
+  ```json
+  {"items": [
+    {"name": "ssh-key", "note": "-----BEGIN OPENSSH PRIVATE KEY-----\n…\n-----END OPENSSH PRIVATE KEY-----\n"},
+    {"name": "GitLab", "uris": ["https://gitlab.example.com"], "username": "me", "secret": "glpat-…"}
+  ]}
+  ```
+
+  `items` must be there, even when it is empty, and nothing may follow the JSON. `name`, `uris`,
+  `username`, `secret` and `note` may each be left out. A field foblet does not know fails the
+  whole run, so a misspelt field is not quietly an empty secret. An item with
+  neither a name nor a URI is left out, and `foblet status` counts it.
+- Exit status 0: these are the entries. Exit status 77 (`EX_NOPERM`): the password manager refused
+  the account, and foblet drops what it fetched before. Any other exit status, or no end within 30
+  seconds: foblet keeps what it fetched last, and `foblet status` shows the last line the program
+  wrote on standard error. The last 64 KB it writes on standard error go to foblet's journal
+  (`journalctl -u foblet`), one line at a time.
+
+An example, for entries kept in a file that only root and the foblet user can read:
+
+```sh
+#!/bin/sh
+# /usr/local/lib/foblet/sources/example: root owns it, mode 755
+[ "$1" = list ] || { echo "usage: example list" >&2; exit 2; }
+exec cat /etc/foblet-example/items.json
+```
 
 ## Using it
 

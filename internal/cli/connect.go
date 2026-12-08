@@ -7,12 +7,20 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/thanostourik/foblet/internal/config"
+	"github.com/thanostourik/foblet/internal/service"
 	"github.com/thanostourik/foblet/internal/source"
 	"github.com/thanostourik/foblet/internal/source/bitwarden"
+	"github.com/thanostourik/foblet/internal/source/command"
 	"github.com/thanostourik/foblet/internal/source/passbolt"
 	"github.com/thanostourik/foblet/internal/store"
 )
@@ -20,11 +28,13 @@ import (
 const (
 	passboltUsage  = "usage: sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]"
 	bitwardenUsage = "usage: sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>]"
+	commandUsage   = "usage: sudo foblet connect command [--program <path>] [--secret-file <file>]"
 )
 
 var connectKinds = map[string]func([]string) error{
 	"passbolt":  connectPassbolt,
 	"bitwarden": connectBitwarden,
+	"command":   connectCommand,
 }
 
 func connect(args []string) error {
@@ -33,7 +43,7 @@ func connect(args []string) error {
 			return connectKind(append(args[:at:at], args[at+1:]...))
 		}
 	}
-	return errors.New(passboltUsage + "\n" + strings.Replace(bitwardenUsage, "usage:", "      ", 1))
+	return errors.New(passboltUsage + "\n" + strings.Replace(bitwardenUsage, "usage:", "      ", 1) + "\n" + strings.Replace(commandUsage, "usage:", "      ", 1))
 }
 
 func connectSource(settings any) error {
@@ -45,9 +55,16 @@ func connectSource(settings any) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if err := probe.Refresh(ctx); err != nil {
+	interrupted, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, cancel := context.WithTimeout(interrupted, time.Minute)
+	err = probe.Refresh(ctx)
+	// decryption does not watch the context, so a signal during it would otherwise go unnoticed
+	if err == nil && interrupted.Err() != nil {
+		err = errors.New("interrupted")
+	}
+	cancel()
+	stop()
+	if err != nil {
 		return fmt.Errorf("nothing was saved: %w", err)
 	}
 	opened, err := store.Open(config.StoreDir)
@@ -59,7 +76,22 @@ func connectSource(settings any) error {
 	}
 	status := probe.Status()
 	fmt.Printf("Connected to %s at %s: it has %s for this account.\n", probe.Name, status.Where, entries(status.Entries))
-	return reloadService()
+	reloaded := time.Now()
+	if err := reloadService(); err != nil {
+		return err
+	}
+	var now service.Status
+	if err := call(http.MethodGet, "/status", &now); err != nil {
+		return err
+	}
+	switch {
+	case now.Source == nil || now.Source.Error == "":
+		return nil
+	case now.Source.Tried.Before(reloaded):
+		fmt.Println("The service is still fetching from it: foblet status shows how that went.")
+		return nil
+	}
+	return fmt.Errorf("the service cannot use it, though: %s", now.Source.Error)
 }
 
 func connectPassbolt(args []string) error {
@@ -169,6 +201,43 @@ func connectBitwarden(args []string) error {
 	}
 	return connectSource(bitwarden.Settings{Type: "bitwarden", URL: vault, ClientID: strings.TrimSpace(*clientID),
 		ClientSecret: clientSecret, Password: password, Device: device})
+}
+
+func connectCommand(args []string) error {
+	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
+	program := flags.String("program", "", "full path of the program, which root installed and only root can change")
+	secretFile := flags.String("secret-file", "", "file that holds a secret the program gets on standard input")
+	rest, err := parse(flags, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 0 {
+		return errors.New(commandUsage)
+	}
+	if err := needRoot("connect"); err != nil {
+		return err
+	}
+	if *program == "" {
+		if !onTerminal() {
+			return errors.New("no terminal to ask on: give --program")
+		}
+		if *program, err = ask("Full path of the source program: "); err != nil {
+			return err
+		}
+	}
+	if slices.Contains(strings.Split(*program, "/"), "..") {
+		return fmt.Errorf("give the source program's path without \"..\", not %q", *program)
+	}
+	settings := command.Settings{Type: "command", Program: filepath.Clean(*program)}
+	if _, err := command.CheckProgram(settings.Program); err != nil {
+		return err
+	}
+	if *secretFile != "" {
+		if settings.Secret, err = readSecretFile(*secretFile); err != nil {
+			return err
+		}
+	}
+	return connectSource(settings)
 }
 
 func secret(file, question, flagName string) (string, error) {

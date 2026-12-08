@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# source-program: a program for "foblet connect command" in the feature's box (BOX picks another), at
+# /usr/local/lib/foblet/sources/<name>, owned by root, mode 755. It prints the items set with "items", writes the lines
+# set with "stderr" on standard error, waits "hang" seconds, leaves a child that holds its standard output and error for
+# "linger" seconds, then exits with the status set with "exit". Each run also
+# writes on standard error: "args: <its arguments>", "user: <user> groups: <its groups> cwd: <folder> env: <names of its environment>" and
+# "secret: <first 16 hex characters of the SHA-256 of standard input>" and "tty: yes|no" (whether it can open a terminal).
+#   source-program install <name>                    install it, printing nothing and exiting 0
+#   source-program items <name> '<json>'             what it prints on standard output (any text)
+#   source-program stderr <name> '<text>'            what it writes on standard error, '' for nothing
+#   source-program exit <name> <status>
+#   source-program hang <name> <seconds>
+#   source-program linger <name> <seconds>          0 for no child
+# Its settings are files in /usr/local/share/verify-source/<name>/, owned by root, mode 644.
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+box() { "$VERIFY_SKILL/bin/box" "$@"; }
+command=${1:?usage: see the header of bin/source-program}
+name=${2:?usage: see the header of bin/source-program}
+dir=/usr/local/share/verify-source/$name
+set_file() { printf '%s' "$2" | box root sh -c "cat > '$dir/$1' && chmod 644 '$dir/$1'"; }
+case $command in
+  install)
+    box root mkdir -p /usr/local/lib/foblet/sources "$dir"
+    box root chmod 755 /usr/local/lib/foblet /usr/local/lib/foblet/sources "$dir"
+    box root sh -c "cat > '/usr/local/lib/foblet/sources/$name' && chmod 755 '/usr/local/lib/foblet/sources/$name'" << SCRIPT
+#!/bin/bash
+dir=$dir
+secret=\$(cat | sha256sum | cut -c 1-16)
+echo "args: \$*" >&2
+echo "user: \$(id -un) groups: \$(id -Gn) cwd: \$(pwd) env: \$(tr '\\0' '\\n' < /proc/\$\$/environ | cut -d= -f1 | sort | tr '\\n' ' ')" >&2
+echo "secret: \$secret" >&2
+( : < /dev/tty ) 2> /dev/null && echo "tty: yes" >&2 || echo "tty: no" >&2
+cat "\$dir/stderr" >&2
+sleep "\$(cat "\$dir/hang")"
+cat "\$dir/items"
+linger=\$(cat "\$dir/linger")
+[ "\$linger" = 0 ] || sleep "\$linger" &
+exit "\$(cat "\$dir/exit")"
+SCRIPT
+    set_file items '{"items":[]}'
+    set_file stderr ''
+    set_file hang 0
+    set_file linger 0
+    set_file exit 0 ;;
+  items | stderr | exit | hang | linger) set_file "$command" "${3?usage: see the header of bin/source-program}" ;;
+  *) echo "source-program: unknown command $command" >&2; exit 2 ;;
+esac
