@@ -7,8 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net"
-	"net/url"
 	"strings"
 	"time"
 
@@ -145,6 +143,10 @@ func connectBitwarden(args []string) error {
 			return err
 		}
 	}
+	vault := strings.TrimRight(*address, "/")
+	if !bitwarden.Encrypted(vault) {
+		return fmt.Errorf("foblet sends the API key to %s, so it must be an https:// address (or http:// on this machine)", vault)
+	}
 	if *clientID == "" {
 		if !onTerminal() {
 			return errors.New("no terminal to ask on: give --client-id")
@@ -160,10 +162,6 @@ func connectBitwarden(args []string) error {
 	password, err := secret(*passwordFile, "Master password: ", "--password-file")
 	if err != nil {
 		return err
-	}
-	vault := strings.TrimRight(*address, "/")
-	if !encrypted(vault) {
-		return fmt.Errorf("foblet sends the API key to %s, so it must be an https:// address (or http:// on this machine)", vault)
 	}
 	device, err := bitwardenDevice()
 	if err != nil {
@@ -189,21 +187,6 @@ func newDeviceID() string {
 	id[6] = id[6]&0x0f | 0x40
 	id[8] = id[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", id[0:4], id[4:6], id[6:8], id[8:10], id[10:])
-}
-
-func encrypted(address string) bool {
-	parsed, err := url.Parse(address)
-	if err != nil {
-		return false
-	}
-	switch parsed.Scheme {
-	case "https":
-		return parsed.Host != ""
-	case "http":
-		host := parsed.Hostname()
-		return host == "localhost" || net.ParseIP(host).IsLoopback()
-	}
-	return false
 }
 
 func bitwardenDevice() (string, error) {

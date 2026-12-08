@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -52,12 +53,27 @@ func Open(saved []byte) (*Fetcher, string, error) {
 		return nil, "", err
 	}
 	identity, api := endpoints(settings.URL)
-	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: keepScheme}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: keepEncrypted}
 	return &Fetcher{settings: settings, identity: identity, api: api, client: client}, settings.URL, nil
 }
 
-func keepScheme(next *http.Request, via []*http.Request) error {
-	if next.URL.Scheme != via[0].URL.Scheme {
+func Encrypted(address string) bool {
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return false
+	}
+	switch parsed.Scheme {
+	case "https":
+		return parsed.Host != ""
+	case "http":
+		host := parsed.Hostname()
+		return host == "localhost" || net.ParseIP(host).IsLoopback()
+	}
+	return false
+}
+
+func keepEncrypted(next *http.Request, via []*http.Request) error {
+	if next.URL.Scheme != via[0].URL.Scheme || !Encrypted(next.URL.String()) {
 		return fmt.Errorf("the server redirected to %s, which would send the API key over %s", next.URL.Redacted(), next.URL.Scheme)
 	}
 	if len(via) >= 10 {

@@ -7,7 +7,7 @@
 # expects: a client secret the server refuses is a failed login with the server's message (internal/source/bitwarden/bitwarden.go: logIn, internal/source/bitwarden/bitwarden.go: errorMessage) -> Wrong client secret saves nothing
 # expects: an address that answers but is not a Bitwarden server is a failed login (internal/source/bitwarden/bitwarden.go: logIn) -> Not a Bitwarden server saves nothing
 # expects: an address that cannot be reached is a failed login (internal/source/bitwarden/bitwarden.go: send) -> Not a Bitwarden server saves nothing
-# expects: connect bitwarden refuses an address that is not https, except http on this machine, since the API key would travel in clear (internal/cli/connect.go: connectBitwarden, internal/cli/connect.go: encrypted) -> Not a Bitwarden server saves nothing
+# expects: connect bitwarden refuses an address that is not https, except http on this machine, since the API key would travel in clear, before it asks for the credentials (internal/cli/connect.go: connectBitwarden, internal/source/bitwarden/bitwarden.go: Encrypted) -> Not a Bitwarden server saves nothing
 # expects: connecting again keeps the device id already saved, so the machine stays one device (internal/cli/connect.go: bitwardenDevice) -> Connect account B
 # expects: the kind may come after the flags, as connect passbolt allowed before (internal/cli/connect.go: connect) -> Connect account B
 # expects: the API key and master password are saved in the store so the service can log in after a reboot, and each machine is one device named foblet (README.md:   The API key and master password are saved in the store, so the service can log in after a reboot. Each machine shows as a device named `foblet` in the account's devices.; internal/source/bitwarden/bitwarden.go: Open, internal/cli/connect.go: newDeviceID) -> Connect account A, Restart service
@@ -88,8 +88,8 @@ step "Wrong client secret saves nothing" "A client secret the server refuses is 
 expect_fail "nothing was saved: Bitwarden login at $url failed: the server answered 400: Incorrect client_secret" box root foblet connect bitwarden --url "$url" --client-id "$(id_a)" --client-secret-file /root/wrong.txt --password-file /root/a.password
 no_source
 
-step "Not a Bitwarden server saves nothing" "An address that answers but is not Bitwarden, and one that cannot be reached, are failed logins; an http address that is not this machine is refused; nothing is saved."
-expect_fail "foblet sends the API key to http://vault.example.com, so it must be an https:// address (or http:// on this machine)" box root foblet connect bitwarden --url http://vault.example.com --client-id "$(id_a)" --client-secret-file /root/a.secret --password-file /root/a.password
+step "Not a Bitwarden server saves nothing" "An address that answers but is not Bitwarden, and one that cannot be reached, are failed logins; an http address that is not this machine is refused before the credentials are asked for; nothing is saved."
+expect_fail "foblet sends the API key to http://vault.example.com, so it must be an https:// address (or http:// on this machine)" box root foblet connect bitwarden --url http://vault.example.com
 expect_fail "nothing was saved: Bitwarden login at https://$h.example.com failed: the answer has no access token" box root foblet connect bitwarden --url "https://$h.example.com" --client-id "$(id_a)" --client-secret-file /root/a.secret --password-file /root/a.password
 expect_fail "nothing was saved: Bitwarden login at https://$h.invalid failed:" box root foblet connect bitwarden --url "https://$h.invalid" --client-id "$(id_a)" --client-secret-file /root/a.secret --password-file /root/a.password
 no_source
