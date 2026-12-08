@@ -3,10 +3,15 @@ name: release
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: "Version: vX.Y.Z or vX.Y.Z-rc.N"
+      bump:
+        description: Bump from the latest release
         required: true
-        type: string
+        type: choice
+        options: [patch, minor, major]
+      candidate:
+        description: Release candidate
+        type: boolean
+        default: false
 
 jobs:
   release:
@@ -14,8 +19,6 @@ jobs:
     environment: release
     permissions:
       contents: write
-    env:
-      VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -24,17 +27,27 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: Check the version
+      - name: Work out the version
+        env:
+          BUMP: ${{ inputs.bump }}
+          CANDIDATE: ${{ inputs.candidate }}
         run: |
-          if [[ ! "$VERSION" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$ ]]; then
-            echo "::error::$VERSION is not a version foblet update understands: use vX.Y.Z or vX.Y.Z-rc.N"
-            exit 1
+          tags=$(git ls-remote --tags --refs origin | sed 's|.*refs/tags/||')
+          latest=$({ grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' <<< "$tags" || true; } | sort -V | tail -n 1)
+          IFS=. read -r major minor patch <<< "${latest:-v0.0.0}"
+          major=${major#v}
+          case "$BUMP" in
+            major) major=$((major + 1)) minor=0 patch=0 ;;
+            minor) minor=$((minor + 1)) patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+          version=v$major.$minor.$patch
+          if [ "$CANDIDATE" = true ]; then
+            last=$({ grep -E "^${version//./\\.}-rc\.[0-9]+$" <<< "$tags" || true; } | sed 's/.*-rc\.//' | sort -n | tail -n 1)
+            version=$version-rc.$((${last:-0} + 1))
           fi
-          existing=$(git ls-remote --tags origin "refs/tags/$VERSION")
-          if [ -n "$existing" ]; then
-            echo "::error::$VERSION is already released"
-            exit 1
-          fi
+          echo "Latest release: ${latest:-none}. Releasing $version."
+          echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Check the release key
         run: |
