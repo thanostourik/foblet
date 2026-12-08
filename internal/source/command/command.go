@@ -103,8 +103,8 @@ func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 		return nil, 0, fmt.Errorf("the source program %s did not finish within 30 seconds", program)
 	case errors.As(err, &exited) && exited.ExitCode() == refusedStatus:
 		return nil, 0, refusedError{fmt.Errorf("the source program %s refused: %s", program, orStatus(lastLine, err))}
-	// a child that still holds the output after a successful exit does not undo the exit
-	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
+	// after a successful exit, Wait can still report a child holding the output or the time limit
+	case err != nil && (run.ProcessState == nil || !run.ProcessState.Success()):
 		return nil, 0, fmt.Errorf("the source program %s failed: %s", program, orStatus(lastLine, err))
 	case stdout.cut:
 		return nil, 0, fmt.Errorf("the source program %s printed more than 16 MB", program)
