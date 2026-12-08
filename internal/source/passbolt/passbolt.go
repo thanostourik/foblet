@@ -38,7 +38,10 @@ func Open(saved []byte) (*Fetcher, string, error) {
 
 func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 	client, items, unreadable, err := fetch(ctx, f.client, f.connection)
-	f.client = client
+	// a fetch cut short says nothing about the session it started with
+	if err == nil || ctx.Err() == nil {
+		f.client = client
+	}
 	return items, unreadable, err
 }
 
