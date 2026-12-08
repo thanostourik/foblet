@@ -43,6 +43,7 @@ const (
                                                  "corrupt":true,"bad_checksum":true,"unsigned":true}; prints the id
   vwadmin update <email> <id> <item json>        the same fields
   vwadmin trash <email> <id>                     move the item to the trash
+  vwadmin archive <email> <id>                   move the item to the archive
   vwadmin change-password <email>                a new master password, written to <email>.password
   vwadmin delete-user <email>                    with the organizations it owns`
 )
@@ -135,6 +136,8 @@ func run(ctx context.Context, args []string) error {
 		return a.saveItem(ctx, args[2], it)
 	case command == "trash" && len(args) == 3:
 		return a.call(ctx, http.MethodPut, "/api/ciphers/"+args[2]+"/delete", nil, nil)
+	case command == "archive" && len(args) == 3:
+		return a.call(ctx, http.MethodPut, "/api/ciphers/"+args[2]+"/archive", nil, nil)
 	case command == "change-password" && len(args) == 2:
 		return a.changePassword(ctx)
 	case command == "delete-user" && len(args) == 2:

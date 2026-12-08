@@ -7,6 +7,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -28,9 +30,9 @@ var connectKinds = map[string]func([]string) error{
 }
 
 func connect(args []string) error {
-	if len(args) > 0 {
-		if connectKind, ok := connectKinds[args[0]]; ok {
-			return connectKind(args[1:])
+	for at, arg := range args {
+		if connectKind, ok := connectKinds[arg]; ok {
+			return connectKind(append(args[:at:at], args[at+1:]...))
 		}
 	}
 	return errors.New(passboltUsage + "\n" + strings.Replace(bitwardenUsage, "usage:", "      ", 1))
@@ -159,8 +161,16 @@ func connectBitwarden(args []string) error {
 	if err != nil {
 		return err
 	}
-	return connectSource(bitwarden.Settings{Type: "bitwarden", URL: strings.TrimRight(*address, "/"), ClientID: strings.TrimSpace(*clientID),
-		ClientSecret: clientSecret, Password: password, Device: newDeviceID()})
+	vault := strings.TrimRight(*address, "/")
+	if !encrypted(vault) {
+		return fmt.Errorf("foblet sends the API key to %s, so it must be an https:// address (or http:// on this machine)", vault)
+	}
+	device, err := bitwardenDevice()
+	if err != nil {
+		return err
+	}
+	return connectSource(bitwarden.Settings{Type: "bitwarden", URL: vault, ClientID: strings.TrimSpace(*clientID),
+		ClientSecret: clientSecret, Password: password, Device: device})
 }
 
 func secret(file, question, flagName string) (string, error) {
@@ -179,4 +189,35 @@ func newDeviceID() string {
 	id[6] = id[6]&0x0f | 0x40
 	id[8] = id[8]&0x3f | 0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", id[0:4], id[4:6], id[6:8], id[8:10], id[10:])
+}
+
+func encrypted(address string) bool {
+	parsed, err := url.Parse(address)
+	if err != nil {
+		return false
+	}
+	switch parsed.Scheme {
+	case "https":
+		return parsed.Host != ""
+	case "http":
+		host := parsed.Hostname()
+		return host == "localhost" || net.ParseIP(host).IsLoopback()
+	}
+	return false
+}
+
+func bitwardenDevice() (string, error) {
+	opened, err := store.Open(config.StoreDir)
+	if err != nil {
+		return "", err
+	}
+	saved, err := opened.Source()
+	if err != nil || saved == nil {
+		return newDeviceID(), err
+	}
+	var previous bitwarden.Settings
+	if json.Unmarshal(saved, &previous) == nil && previous.Type == "bitwarden" && previous.Device != "" {
+		return previous.Device, nil
+	}
+	return newDeviceID(), nil
 }

@@ -419,7 +419,7 @@ account was deleted, foblet drops what it fetched.
 ## How entries map to Bitwarden items
 
 foblet reads every item the connected account can see: its own, and those of the organizations it
-belongs to, through the collections it can open. Items in the trash are left out.
+belongs to, through the collections it can open. Items in the trash or the archive are left out.
 
 | foblet asks for | Bitwarden item that matches |
 | --- | --- |

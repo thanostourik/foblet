@@ -7,6 +7,9 @@
 # expects: a client secret the server refuses is a failed login with the server's message (internal/source/bitwarden/bitwarden.go: logIn, internal/source/bitwarden/bitwarden.go: errorMessage) -> Wrong client secret saves nothing
 # expects: an address that answers but is not a Bitwarden server is a failed login (internal/source/bitwarden/bitwarden.go: logIn) -> Not a Bitwarden server saves nothing
 # expects: an address that cannot be reached is a failed login (internal/source/bitwarden/bitwarden.go: send) -> Not a Bitwarden server saves nothing
+# expects: connect bitwarden refuses an address that is not https, except http on this machine, since the API key would travel in clear (internal/cli/connect.go: connectBitwarden, internal/cli/connect.go: encrypted) -> Not a Bitwarden server saves nothing
+# expects: connecting again keeps the device id already saved, so the machine stays one device (internal/cli/connect.go: bitwardenDevice) -> Connect account B
+# expects: the kind may come after the flags, as connect passbolt allowed before (internal/cli/connect.go: connect) -> Connect account B
 # expects: the API key and master password are saved in the store so the service can log in after a reboot, and each machine is one device named foblet (README.md:   The API key and master password are saved in the store, so the service can log in after a reboot. Each machine shows as a device named `foblet` in the account's devices.; internal/source/bitwarden/bitwarden.go: Open, internal/cli/connect.go: newDeviceID) -> Connect account A, Restart service
 # expects: connect saves the address without its trailing slash, the client id without spaces, and the client secret and master password without their trailing line breaks (internal/cli/connect.go: connectBitwarden, internal/cli/connect.go: secret) -> Connect account A
 # expects: an address other than Bitwarden's clouds is a server of your own, reached under /identity and /api (internal/source/bitwarden/bitwarden.go: endpoints) -> Connect account A
@@ -85,7 +88,8 @@ step "Wrong client secret saves nothing" "A client secret the server refuses is 
 expect_fail "nothing was saved: Bitwarden login at $url failed: the server answered 400: Incorrect client_secret" box root foblet connect bitwarden --url "$url" --client-id "$(id_a)" --client-secret-file /root/wrong.txt --password-file /root/a.password
 no_source
 
-step "Not a Bitwarden server saves nothing" "An address that answers but is not Bitwarden, and one that cannot be reached, are failed logins, and nothing is saved."
+step "Not a Bitwarden server saves nothing" "An address that answers but is not Bitwarden, and one that cannot be reached, are failed logins; an http address that is not this machine is refused; nothing is saved."
+expect_fail "foblet sends the API key to http://vault.example.com, so it must be an https:// address (or http:// on this machine)" box root foblet connect bitwarden --url http://vault.example.com --client-id "$(id_a)" --client-secret-file /root/a.secret --password-file /root/a.password
 expect_fail "nothing was saved: Bitwarden login at https://$h.example.com failed: the answer has no access token" box root foblet connect bitwarden --url "https://$h.example.com" --client-id "$(id_a)" --client-secret-file /root/a.secret --password-file /root/a.password
 expect_fail "nothing was saved: Bitwarden login at https://$h.invalid failed:" box root foblet connect bitwarden --url "https://$h.invalid" --client-id "$(id_a)" --client-secret-file /root/a.secret --password-file /root/a.password
 no_source
@@ -104,10 +108,10 @@ box root systemctl restart foblet
 wait_for 30 sh -c "box dev foblet status | grep -Eq '^bitwarden  $url, 1 entry'"
 wait_for 15 sh -c "box dev foblet list | grep -q 'bitwarden $h-item'"
 
-step "Connect account B" "connect with the client secret on standard input connects to the Argon2id account: it prints 0 entries and the service no longer lists account A's item."
-box root foblet connect bitwarden --url "$url" --client-id "$(cat "$accounts/$B.client_id")" --client-secret-file - --password-file /root/b.password < "$accounts/$B.client_secret" | tee "$EVIDENCE/connect-b.txt"
+step "Connect account B" "connect with the kind after a flag and the client secret on standard input connects to the Argon2id account: it prints 0 entries, keeps the device id, and the service no longer lists account A's item."
+box root foblet connect --url "$url" bitwarden --client-id "$(cat "$accounts/$B.client_id")" --client-secret-file - --password-file /root/b.password < "$accounts/$B.client_secret" | tee "$EVIDENCE/connect-b.txt"
 grep -q -x "Connected to Bitwarden at $url: it has 0 entries for this account." "$EVIDENCE/connect-b.txt"
-box root cat /var/lib/foblet/source.json | jq -e --arg id "$(cat "$accounts/$B.client_id")" '.client_id == $id' > /dev/null
+box root cat /var/lib/foblet/source.json | jq -e --arg id "$(cat "$accounts/$B.client_id")" --arg device "$(jq -r .device "$EVIDENCE/source-a.json")" '.client_id == $id and .device == $device' > /dev/null
 wait_for 15 sh -c "box dev foblet status | grep -Eq '^bitwarden  $url, 0 entries'"
 wait_for 15 sh -c "! box dev foblet list | grep -q '$h-item'"
 

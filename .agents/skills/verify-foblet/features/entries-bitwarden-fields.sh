@@ -1,8 +1,8 @@
 # Use Bitwarden items, the account's own and those of a collection it can only read, as a login, a front login, a Jira Cloud login and SSH keys.
 # touches: internal/source/bitwarden/bitwarden.go internal/source/bitwarden/crypto.go
 # covers: api.sock request, foblet jira api, foblet module add, foblet apply, ssh-agent List, foblet list, foblet status
-# expects: foblet reads every item the account can see, its own and those of its organizations through the collections it can open (README.md:   foblet reads every item the connected account can see: its own, and those of the organizations it belongs to, through the collections it can open. Items in the trash are left out.; internal/source/bitwarden/bitwarden.go: read, internal/source/bitwarden/bitwarden.go: organizationKey, internal/source/bitwarden/crypto.go: decryptRSA, internal/source/bitwarden/crypto.go: privateKey) -> Make items, Front login item
-# expects: items in the trash are left out (README.md:   foblet reads every item the connected account can see: its own, and those of the organizations it belongs to, through the collections it can open. Items in the trash are left out.; internal/source/bitwarden/bitwarden.go: read) -> Left out
+# expects: foblet reads every item the account can see, its own and those of its organizations through the collections it can open (README.md:   foblet reads every item the connected account can see: its own, and those of the organizations it belongs to, through the collections it can open. Items in the trash or the archive are left out.; internal/source/bitwarden/bitwarden.go: read, internal/source/bitwarden/bitwarden.go: organizationKey, internal/source/bitwarden/crypto.go: decryptRSA, internal/source/bitwarden/crypto.go: privateKey) -> Make items, Front login item
+# expects: items in the trash or the archive are left out (README.md:   foblet reads every item the connected account can see: its own, and those of the organizations it belongs to, through the collections it can open. Items in the trash or the archive are left out.; internal/source/bitwarden/bitwarden.go: read) -> Left out
 # expects: an address matches the login that has it as one of its URIs, whatever the case and the slash at the end (README.md:   | an address, such as `https://jira.example.com` | the login that has this address as one of its URIs. Upper and lower case and a slash at the end do not matter. |; internal/source/bitwarden/bitwarden.go: readItem) -> Login item
 # expects: a name matches the item with this name, whatever the case (README.md:   | a name, such as `ssh-key` | the item with this name. Upper and lower case do not matter. |) -> SSH key items
 # expects: a login gives its username, password and notes (README.md:   | Login | Username | Password | Notes |; internal/source/bitwarden/bitwarden.go: readItem) -> Login item
@@ -62,6 +62,8 @@ vaultwarden create "$owner" "$(jq -n -c --arg name "$p-ssh-key" --arg key "$(box
 vaultwarden create "$bot" "{\"type\":\"card\",\"name\":\"$p-card\",\"username\":\"card holder\",\"password\":\"4111111111111111\"}" > /dev/null
 trashed=$(vaultwarden create "$bot" "$(login "$p-trashed" trash-user trash-secret "https://$p-trash.example.com" '')")
 vaultwarden trash "$bot" "$trashed"
+archived=$(vaultwarden create "$bot" "$(login "$p-archived" archive-user archive-secret "https://$p-archive.example.com" '')")
+vaultwarden archive "$bot" "$archived"
 vaultwarden create "$owner" "$(login "$p-owner-only" owner-user owner-secret "https://$p-owner.example.com" '')" > /dev/null
 bw-connect "$bot" | tee "$EVIDENCE/connect.txt"
 grep -q 'it has 5 entries for this account' "$EVIDENCE/connect.txt"
@@ -94,11 +96,11 @@ box dev sh -c 'SSH_AUTH_SOCK=/run/foblet/ssh.sock ssh-add -l' > "$EVIDENCE/ssh-a
 grep -q "$fingerprint1" "$EVIDENCE/ssh-add.txt"
 grep -q "$fingerprint2" "$EVIDENCE/ssh-add.txt"
 
-step "Left out" "The card, the item in the trash and the owner's own item are not listed, the five others are, and status counts nothing unreadable."
+step "Left out" "The card, the item in the trash, the archived item and the owner's own item are not listed, the five others are, and status counts nothing unreadable."
 box dev foblet list > "$EVIDENCE/list.txt"
 test "$(grep -c '^bitwarden ' "$EVIDENCE/list.txt")" -eq 5
 grep -q -x "bitwarden $p-front  https://$front_host/auth-gate" "$EVIDENCE/list.txt"
-for missing in "$p-card" "$p-trashed" "$p-owner-only"; do
+for missing in "$p-card" "$p-trashed" "$p-archived" "$p-owner-only"; do
   if grep -q "$missing" "$EVIDENCE/list.txt"; then echo "$missing is listed"; exit 1; fi
 done
 if grep -q 'could not be read' "$EVIDENCE/status-ssh.txt"; then echo "status counts unreadable items"; exit 1; fi

@@ -201,6 +201,7 @@ type item struct {
 	Notes          string
 	Key            string
 	DeletedDate    string
+	ArchivedDate   string
 	Login          *struct {
 		Username string
 		Password string
@@ -316,7 +317,7 @@ func (f *Fetcher) read(found *vault) ([]entry.Item, int, error) {
 	items := []entry.Item{}
 	unreadable := 0
 	for _, found := range found.Ciphers {
-		if found.DeletedDate != "" || (found.Type != loginItem && found.Type != noteItem && found.Type != sshKeyItem) {
+		if found.DeletedDate != "" || found.ArchivedDate != "" || (found.Type != loginItem && found.Type != noteItem && found.Type != sshKeyItem) {
 			continue
 		}
 		with := account
