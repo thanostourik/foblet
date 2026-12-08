@@ -58,6 +58,10 @@ func connectSource(settings any) error {
 	interrupted, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	ctx, cancel := context.WithTimeout(interrupted, time.Minute)
 	err = probe.Refresh(ctx)
+	// decryption does not watch the context, so a signal during it would otherwise go unnoticed
+	if err == nil && interrupted.Err() != nil {
+		err = errors.New("interrupted")
+	}
 	cancel()
 	stop()
 	if err != nil {

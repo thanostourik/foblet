@@ -8,7 +8,7 @@
 # expects: the optional secret is saved in the store and given to the program on standard input at each run (README.md:   `--secret-file`: an optional secret, such as the password manager's token, saved in the store and given to the program on standard input at each run.; internal/source/command/command.go: Fetch) -> Connect, Calling convention
 # expects: foblet runs the program once to check it, and saves nothing when it fails (README.md:   foblet runs the program once to check it. If it fails, nothing is saved.; internal/cli/connect.go: connectSource) -> Failing program saves nothing, Connect
 # expects: after saving, connect fails when the service's own fetch with the new source fails, such as a program that needs to write outside the service's sandbox (README.md:   foblet runs the program once to check it. If it fails, nothing is saved. Then the service fetches with it, inside its sandbox: if that fails, `connect` says so and exits with an error, and the source stays saved.; internal/cli/connect.go: connectSource) -> Service cannot use it
-# expects: a connect interrupted with Ctrl-C, or whose terminal hangs up, stops the program it started (internal/cli/connect.go: connectSource) -> Failing program saves nothing
+# expects: a connect interrupted with Ctrl-C, or whose terminal hangs up, stops the program it started and saves nothing, also when the signal comes after the program exited (internal/cli/connect.go: connectSource) -> Failing program saves nothing
 # expects: foblet runs the program with the argument list, as the foblet user with its groups, in /, with only PATH in its environment, also when connect runs it as root (README.md:   foblet runs `<program> list` as the foblet user, in `/`, with only `PATH` in its environment and the saved secret on standard input. It runs inside the service's sandbox: the files are read-only except a private `/tmp`, and `/home` is hidden. It must finish within 30 seconds.; internal/source/command/command.go: Fetch, internal/source/command/command.go: serviceUser) -> Calling convention
 # expects: a field foblet does not know fails the whole run (README.md:   `name`, `uris`, `username`, `secret` and `note` may each be left out. A field foblet does not know fails the whole run, so a misspelt field is not quietly an empty secret. An item with neither a name nor a URI is left out, and `foblet status` counts it.; internal/source/command/command.go: Fetch) -> Failing program saves nothing
 # expects: output that is not the items as JSON, has no items list, or goes on after it fails the run (README.md:   `items` must be there, even when it is empty, and nothing may follow the JSON. `name`, `uris`, `username`, `secret` and `note` may each be left out. A field foblet does not know fails the whole run, so a misspelt field is not quietly an empty secret.; internal/source/command/command.go: Fetch) -> Failing program saves nothing
@@ -74,7 +74,7 @@ expect_fail "foblet runs only a source program that only root can change, and /o
 expect_fail "lstat /usr/local/lib/foblet/sources/$name-missing: no such file or directory" connect "/usr/local/lib/foblet/sources/$name-missing"
 no_source
 
-step "Failing program saves nothing" "A program that exits 1 fails with its last stderr line, or its exit status when it wrote none; output that is not JSON, has no items list, goes on after the JSON, or has a field foblet does not know, fails too; Ctrl-C or a hang-up stops the program; nothing is saved."
+step "Failing program saves nothing" "A program that exits 1 fails with its last stderr line, or its exit status when it wrote none; output that is not JSON, has no items list, goes on after the JSON, or has a field foblet does not know, fails too; Ctrl-C or a hang-up stops the program, and Ctrl-C after it exited still saves nothing; nothing is saved."
 source-program exit "$name" 1
 source-program stderr "$name" $'first line\nverify vault unreachable\n'
 expect_fail "nothing was saved: the source program $program failed: verify vault unreachable" connect "$program"
@@ -97,6 +97,9 @@ wait_for 5 sh -c "! box root pgrep -u foblet -f 'sources/$name'"
 box root timeout -s HUP 1 foblet connect command --program "$program" > /dev/null 2>&1 || true
 wait_for 5 sh -c "! box root pgrep -u foblet -f 'sources/$name'"
 source-program hang "$name" 0
+source-program linger "$name" 30
+expect_fail "nothing was saved: interrupted" box root timeout -s INT 0.5 foblet connect command --program "$program"
+source-program linger "$name" 0
 box root sh -c "printf '#!/bin/sh\nexit 3\n' > $program"
 expect_fail "nothing was saved: the source program $program failed: exit status 3" connect "$program"
 source-program install "$name"
