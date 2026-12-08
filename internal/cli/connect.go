@@ -7,12 +7,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/thanostourik/foblet/internal/config"
 	"github.com/thanostourik/foblet/internal/source"
 	"github.com/thanostourik/foblet/internal/source/bitwarden"
+	"github.com/thanostourik/foblet/internal/source/command"
 	"github.com/thanostourik/foblet/internal/source/passbolt"
 	"github.com/thanostourik/foblet/internal/store"
 )
@@ -20,11 +22,13 @@ import (
 const (
 	passboltUsage  = "usage: sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]"
 	bitwardenUsage = "usage: sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>]"
+	commandUsage   = "usage: sudo foblet connect command [--program <path>] [--secret-file <file>]"
 )
 
 var connectKinds = map[string]func([]string) error{
 	"passbolt":  connectPassbolt,
 	"bitwarden": connectBitwarden,
+	"command":   connectCommand,
 }
 
 func connect(args []string) error {
@@ -33,7 +37,7 @@ func connect(args []string) error {
 			return connectKind(append(args[:at:at], args[at+1:]...))
 		}
 	}
-	return errors.New(passboltUsage + "\n" + strings.Replace(bitwardenUsage, "usage:", "      ", 1))
+	return errors.New(passboltUsage + "\n" + strings.Replace(bitwardenUsage, "usage:", "      ", 1) + "\n" + strings.Replace(commandUsage, "usage:", "      ", 1))
 }
 
 func connectSource(settings any) error {
@@ -169,6 +173,40 @@ func connectBitwarden(args []string) error {
 	}
 	return connectSource(bitwarden.Settings{Type: "bitwarden", URL: vault, ClientID: strings.TrimSpace(*clientID),
 		ClientSecret: clientSecret, Password: password, Device: device})
+}
+
+func connectCommand(args []string) error {
+	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
+	program := flags.String("program", "", "full path of the program, which root installed and only root can change")
+	secretFile := flags.String("secret-file", "", "file that holds a secret the program gets on standard input")
+	rest, err := parse(flags, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 0 {
+		return errors.New(commandUsage)
+	}
+	if err := needRoot("connect"); err != nil {
+		return err
+	}
+	if *program == "" {
+		if !onTerminal() {
+			return errors.New("no terminal to ask on: give --program")
+		}
+		if *program, err = ask("Full path of the source program: "); err != nil {
+			return err
+		}
+	}
+	if err := command.CheckProgram(*program); err != nil {
+		return err
+	}
+	settings := command.Settings{Type: "command", Program: filepath.Clean(*program)}
+	if *secretFile != "" {
+		if settings.Secret, err = readSecretFile(*secretFile); err != nil {
+			return err
+		}
+	}
+	return connectSource(settings)
 }
 
 func secret(file, question, flagName string) (string, error) {
