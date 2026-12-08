@@ -209,7 +209,7 @@ func (s *service) lookup(ctx context.Context, key string) (entry.Entry, string, 
 	}
 	connected := s.current().source
 	if connected == nil {
-		return entry.Entry{}, "", fmt.Errorf("no entry for %q in the store, and Passbolt is not connected", key)
+		return entry.Entry{}, "", fmt.Errorf("no entry for %q in the store, and no password manager is connected", key)
 	}
 	found, ok, err = connected.Find(ctx, key)
 	if err != nil {

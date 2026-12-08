@@ -165,7 +165,7 @@ step "Missing entry" "An address with no entry for its upstream is answered 502 
 out=$(box dev curl -s -w '\n%{http_code}' http://127.0.0.1:7426/x)
 printf '%s\n' "${out%$'\n'*}" > "$EVIDENCE/none.txt"
 test "${out##*$'\n'}" = 502
-grep -q -F "foblet: no entry for \"https://$none\" in the store, and Passbolt is not connected" "$EVIDENCE/none.txt"
+grep -q -F "foblet: no entry for \"https://$none\" in the store, and no password manager is connected" "$EVIDENCE/none.txt"
 test "$(stub requests "$none" | jq length)" -eq 0
 
 step "Refuse git false" "A config whose address says git = false is refused by apply with a message that local addresses are only for git."

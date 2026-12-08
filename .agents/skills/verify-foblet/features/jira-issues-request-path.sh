@@ -85,7 +85,7 @@ grep -q -x 'foblet: --url must look like https://jira.example.com or https://exa
 
 step "Refuse unknown entry" "view for a --url the store has no entry for fails with the service's message, printed once with foblet's prefix."
 fails unknown-entry box dev foblet jira --url https://jira-verify-issues-request-path-none.example.com view "$key"
-grep -q -x 'foblet: no entry for "https://jira-verify-issues-request-path-none.example.com" in the store, and Passbolt is not connected' "$EVIDENCE/unknown-entry.txt"
+grep -q -x 'foblet: no entry for "https://jira-verify-issues-request-path-none.example.com" in the store, and no password manager is connected' "$EVIDENCE/unknown-entry.txt"
 
 step "Browse address" "create with --url ending in a slash prints the issue key and its browse address with no doubled slash."
 box dev foblet jira --url "$url/" create --project VRP --type Task --summary verify-issues-request-path-second > "$EVIDENCE/create2.txt"

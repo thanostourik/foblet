@@ -18,10 +18,10 @@ credential itself. It starts at boot, so everything works after a reboot with no
   name (`ssh-key`), and holds an optional username, a secret, and an optional note.
 - **The store.** foblet's own folder of entries, `/var/lib/foblet/`. Only the foblet user and root
   can open it.
-- **A source.** A password manager that foblet fetches entries from. Passbolt is the only one in
-  this version.
+- **A source.** A password manager that foblet fetches entries from: Passbolt, or Bitwarden (its
+  cloud, or a self-hosted Bitwarden or Vaultwarden). One is connected at a time.
 - **The lookup.** Whatever needs a credential asks for the entry by its address or name. foblet
-  looks in the store first, then in Passbolt, and uses the first match.
+  looks in the store first, then in the connected source, and uses the first match.
 - **The signer.** An SSH agent at `/run/foblet/ssh.sock`. It lists its keys and signs with them.
   It never hands a key out, and it refuses to add or remove keys.
 - **The service socket.** `/run/foblet/api.sock`. A module, such as a `foblet` command for one
@@ -92,7 +92,8 @@ existing `/etc/foblet/foblet.toml` is never touched.
 
 Then set it up in this order:
 
-1. Give foblet its credentials: `sudo foblet connect passbolt`, or `sudo foblet set` for each entry.
+1. Give foblet its credentials: `sudo foblet connect passbolt` or `sudo foblet connect bitwarden`,
+   or `sudo foblet set` for each entry.
 2. Edit `/etc/foblet/foblet.toml` (next section).
 3. Run `sudo foblet apply`.
 4. Check with `foblet status`.
@@ -195,6 +196,30 @@ sudo foblet connect passbolt --url https://passbolt.example.com --key-file /root
 
 The key and passphrase are saved in the store, so the service can log in after a reboot. Run the
 command again to connect to another account or server.
+
+### `sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>]`
+
+Connects foblet to one Bitwarden account, in Bitwarden's cloud or on a server of your own, such as
+Vaultwarden. It replaces the connected source, Passbolt too.
+
+- `--url`: the address of the web vault. `https://vault.bitwarden.com` for Bitwarden's cloud,
+  `https://vault.bitwarden.eu` for its European cloud, or your own server's address.
+- `--client-id` and `--client-secret-file`: the account's API key. In the web vault: Settings,
+  Security, Keys, View API key. foblet logs in with it, so no second login step (2FA) and no
+  email code for a new device stand in the way.
+- `--password-file`: the account's master password. Bitwarden encrypts the items with it, and
+  foblet needs it to decrypt them. The server never sees it.
+
+foblet logs in once and decrypts the account's items to check them. If that fails, nothing is
+saved. On a terminal it asks for what you did not give.
+
+```sh
+sudo foblet connect bitwarden --url https://vault.example.com --client-id user.0e5e3f7c-… \
+  --client-secret-file /root/bw-client-secret.txt --password-file /root/bw-password.txt
+```
+
+The API key and master password are saved in the store, so the service can log in after a
+reboot. Each machine shows as a device named `foblet` in the account's devices.
 
 ### `sudo foblet apply`
 
@@ -391,6 +416,43 @@ Passbolt is used within a minute, with no restart. If Passbolt cannot be reached
 using what it fetched last. If Passbolt answers and refuses the account, for example because the
 account was deleted, foblet drops what it fetched.
 
+## How entries map to Bitwarden items
+
+foblet reads every item the connected account can see: its own, and those of the organizations it
+belongs to, through the collections it can open. Items in the trash are left out.
+
+| foblet asks for | Bitwarden item that matches |
+| --- | --- |
+| an address, such as `https://jira.example.com` | the login that has this address as one of its URIs. Upper and lower case and a slash at the end do not matter. |
+| a name, such as `ssh-key` | the item with this name. Upper and lower case do not matter. |
+
+| Bitwarden item | username | secret | note |
+| --- | --- | --- | --- |
+| Login | Username | Password | Notes |
+| Secure note | | | Notes |
+| SSH key | | | the private key |
+
+Cards and identities are not used. So in Bitwarden:
+
+- **A login, a front login or Jira Cloud** is a login whose URI is the address, as for Passbolt.
+- **The SSH key** is an item named `ssh-key` (or whatever name is in `[ssh] keys`): an SSH key
+  item, or a secure note whose notes hold the whole private key file. Bitwarden's SSH keys have
+  no passphrase.
+
+**Sharing with foblet.** Give foblet an account of its own, such as `foblet@example.com`, and make
+it a member of an organization with read-only access to one collection. Put the credentials foblet
+should use in that collection. foblet sees new items at its next fetch, and removing the account
+from the organization takes them away.
+
+If two items match the same address or name, foblet uses neither and `foblet status` says so. An
+item that foblet cannot decrypt is left out, and `foblet status` counts it.
+
+foblet fetches all items when the service starts and again every minute. If the server cannot be
+reached, foblet keeps using what it fetched last. If it refuses the API key, for example because the
+key was rotated or the account was deleted, foblet drops what it fetched. If the master password was
+changed, foblet keeps what it fetched last, and `foblet status` says the saved master password does
+not unlock the account: run `foblet connect bitwarden` again.
+
 ## Using it
 
 - **`ssh`, `git push`, `scp`:** nothing to do. They sign through foblet with no passphrase.
@@ -516,11 +578,15 @@ push to `main`; `sudo foblet update` uses the key built into the installed foble
   Docker install can become root. Rootless Docker closes that.
 - **Use is not limited.** A program of the configured user can use the key and the addresses for
   anything they allow. foblet stops reading, not use.
-- **Until Passbolt answers after a boot, entries from Passbolt are missing.** A request in the
-  first 30 seconds waits for it. After that it fails until Passbolt answers, and then works with
-  no restart. Entries in the store are there at once. If you need `ssh` to repair the Passbolt
-  server itself, keep that key in the store.
+- **Until the source answers after a boot, entries from it are missing.** A request in the
+  first 30 seconds waits for it. After that it fails until the source answers, and then works with
+  no restart. Entries in the store are there at once. If you need `ssh` to repair the Passbolt or
+  Vaultwarden server itself, keep that key in the store.
 - **The Passbolt account must not ask for a second login step (MFA).**
+- **The Bitwarden account must have a master password.** An account that signs in only through
+  single sign-on and unlocks with a trusted device has none, and foblet cannot decrypt its items.
+- **Bitwarden's master password is kept in the store,** like Passbolt's key and passphrase. An
+  account of foblet's own that can only read one collection limits what it gives away.
 - **A login is only blanked out of an answer when it comes back exactly as it was sent,** and only
   if the secret has 8 characters or more. A service that sends it back in another form, for
   example inside a longer encoded text, gives it away.

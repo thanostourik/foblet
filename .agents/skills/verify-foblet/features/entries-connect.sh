@@ -48,7 +48,7 @@ pass_a=$(cat "$accounts/$A.pass")
 box put "$EVIDENCE/a-crlf.pass" /root/a-crlf.pass
 box root sh -c 'printf "wrong\n" > /root/wrong.pass'
 box dev foblet status > "$EVIDENCE/status-before.txt"
-grep -Eq 'passbolt +not connected' "$EVIDENCE/status-before.txt"
+grep -Eq 'source +not connected' "$EVIDENCE/status-before.txt"
 no_source
 
 step "Refuse usage and non-root" "connect with no kind, another kind or an extra word prints its usage; connect run by the configured user is refused with a hint to use sudo."
@@ -69,7 +69,7 @@ no_source
 step "Wrong passphrase saves nothing" "connect with the right key and a wrong passphrase fails with nothing was saved, and the store has no source."
 expect_fail 'nothing was saved: the saved Passbolt key or passphrase is not usable' box root foblet connect passbolt --url "$url" --key-file /root/a.key --passphrase-file /root/wrong.pass
 no_source
-box dev foblet status | grep -Eq 'passbolt +not connected'
+box dev foblet status | grep -Eq 'source +not connected'
 
 step "Unreachable address saves nothing" "connect to an address that is not Passbolt fails with nothing was saved, and the store has no source."
 expect_fail 'nothing was saved: Passbolt login at https://verify-entries-connect.example.com failed' box root foblet connect passbolt --url https://verify-entries-connect.example.com --key-file /root/a.key --passphrase-file /root/a.pass

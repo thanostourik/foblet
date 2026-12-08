@@ -36,7 +36,7 @@ st fresh.txt
 test "$rc" -eq 0
 grep -q -x 'user       dev' "$EVIDENCE/fresh.txt"
 grep -q -x 'store      0 entries' "$EVIDENCE/fresh.txt"
-grep -q -x 'passbolt   not connected' "$EVIDENCE/fresh.txt"
+grep -q -x 'source     not connected' "$EVIDENCE/fresh.txt"
 grep -q -x 'ssh keys   signer at /run/foblet/ssh.sock' "$EVIDENCE/fresh.txt"
 grep -q -x 'modules    requests at /run/foblet/api.sock' "$EVIDENCE/fresh.txt"
 test "$(grep -c -x '  none configured' "$EVIDENCE/fresh.txt")" -eq 2

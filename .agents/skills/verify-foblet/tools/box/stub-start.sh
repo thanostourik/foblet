@@ -9,5 +9,5 @@ ssh-keygen -A > /dev/null
 self=$(hostname -i | cut -d' ' -f1)
 dnsmasq --no-resolv --no-hosts --user=root --log-facility=/tmp/dnsmasq.log \
   --address="/example.com/$self" --address="/atlassian.net/$self" --address="/github.com/$self" --address="/media.atlassian.com/$self" \
-  --address="/passbolt.example.com/$PASSBOLT_IP"
+  --address="/passbolt.example.com/$PASSBOLT_IP" --address="/vault.example.com/$VAULTWARDEN_IP"
 exec /tools/upstream

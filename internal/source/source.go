@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/thanostourik/foblet/internal/entry"
+	"github.com/thanostourik/foblet/internal/source/bitwarden"
 	"github.com/thanostourik/foblet/internal/source/passbolt"
 )
 
@@ -29,7 +30,8 @@ type kind struct {
 }
 
 var kinds = map[string]kind{
-	"passbolt": {name: "Passbolt", open: func(saved []byte) (Fetcher, string, error) { return passbolt.Open(saved) }},
+	"passbolt":  {name: "Passbolt", open: func(saved []byte) (Fetcher, string, error) { return passbolt.Open(saved) }},
+	"bitwarden": {name: "Bitwarden", open: func(saved []byte) (Fetcher, string, error) { return bitwarden.Open(saved) }},
 }
 
 type Status struct {

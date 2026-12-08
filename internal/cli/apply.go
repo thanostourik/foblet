@@ -127,7 +127,7 @@ func writeSigningKey(cfg *config.Config) error {
 		}
 		if key.Error != "" {
 			// The file of the same key from an earlier run stays: signing should not stop because
-			// Passbolt was away during apply. The file ends with the key's name.
+			// the source was away during apply. The file ends with the key's name.
 			if saved, _ := os.ReadFile(signingKeyPath); !strings.HasSuffix(strings.TrimSpace(string(saved)), " "+key.Name) {
 				if _, err := removeFile(signingKeyPath); err != nil {
 					return err

@@ -52,7 +52,7 @@ Isolation level: full. Each run owns a Docker network with no way out (`--intern
 
 There is no sign-in. Each box has root, `dev` (uid 1000, the configured user of `foblet install --user dev`) and `other`
 (uid 1001, any other Linux user). A fresh box has an empty store, no Passbolt connection, `user = "dev"`, `[ssh] keys = []`,
-and no modules. Checked: `box up && box dev foblet status` prints `user dev`, `store 0 entries`, `passbolt not
+and no modules. Checked: `box up && box dev foblet status` prints `user dev`, `store 0 entries`, `source not
 connected`.
 
 Passbolt holds only the admin account at the start. Each feature makes its own accounts

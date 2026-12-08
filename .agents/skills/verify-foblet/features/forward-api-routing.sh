@@ -132,7 +132,7 @@ test "$(stub requests "$r2" | jq length)" -eq 0
 
 step "Refuse no entry" "A login for an address that has no entry is refused with 502 and the store's error."
 api noentry -H "Foblet-Login: basic" -H "Foblet-Address: https://$r/nobody" "http://$r/nobody/x"
-answered noentry 502 "foblet: no entry for \"https://$r/nobody\" in the store, and Passbolt is not connected"
+answered noentry 502 "foblet: no entry for \"https://$r/nobody\" in the store, and no password manager is connected"
 
 step "Basic login sent" "Naming basic with the address written in capitals and with a trailing slash sends the request with the entry's Basic login."
 api basic -H "Foblet-Login: basic" -H "Foblet-Address: https://${r^^}/" "http://$r/a/b?q=1"

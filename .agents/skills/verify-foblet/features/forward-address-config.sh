@@ -72,7 +72,7 @@ rc=0
 box dev foblet status > "$EVIDENCE/status-noentry.txt" || rc=$?
 test "$rc" -eq 1
 grep -q -x "  $name http://127.0.0.1:7412 -> https://$host (basic)" "$EVIDENCE/status-noentry.txt"
-grep -q -F "login entry: PROBLEM: no entry for \"https://$host\" in the store, and Passbolt is not connected" "$EVIDENCE/status-noentry.txt"
+grep -q -F "login entry: PROBLEM: no entry for \"https://$host\" in the store, and no password manager is connected" "$EVIDENCE/status-noentry.txt"
 entry "$host"
 box dev foblet status > "$EVIDENCE/status.txt"
 grep -q -x "  $name http://127.0.0.1:7412 -> https://$host (basic)" "$EVIDENCE/status.txt"
