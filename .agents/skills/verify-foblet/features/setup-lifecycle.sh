@@ -2,7 +2,7 @@
 # touches: internal/cli/apply.go internal/cli/install.go
 # covers: foblet apply, foblet install
 # expects: foblet is set up in this order (README.md:   Then set it up in this order:) -> Install, Give credentials, Edit config, Apply, Check status
-# expects: foblet gets its credentials with foblet set for each entry (README.md:   Give foblet its credentials: `sudo foblet connect passbolt`, or `sudo foblet set` for each entry.) -> Give credentials
+# expects: foblet gets its credentials with foblet set for each entry (README.md:   Give foblet its credentials: `sudo foblet connect passbolt` or `sudo foblet connect bitwarden`, or `sudo foblet set` for each entry.) -> Give credentials
 # expects: the config file at /etc/foblet/foblet.toml is edited, and only apply makes the machine follow it (README.md:   Edit `/etc/foblet/foblet.toml` (next section).) -> Edit config, Apply
 # expects: apply wires the machine to the config (README.md:   Run `sudo foblet apply`.) -> Apply
 # expects: foblet status shows the user, the store and the configured address (README.md:   Check with `foblet status`.) -> Check status
@@ -17,7 +17,7 @@ box root /opt/foblet/foblet install --user dev
 box dev foblet status > "$EVIDENCE/status-installed.txt"
 grep -q '^user       dev$' "$EVIDENCE/status-installed.txt"
 grep -q '^store      0 entries$' "$EVIDENCE/status-installed.txt"
-grep -q '^passbolt   not connected$' "$EVIDENCE/status-installed.txt"
+grep -q '^source     not connected$' "$EVIDENCE/status-installed.txt"
 
 step "Give credentials" "foblet set saves a login for the git host, and foblet list shows it."
 printf 'verify-lifecycle-secret\n' | box root foblet set "https://$host" --username verify-lifecycle-user --secret-file -

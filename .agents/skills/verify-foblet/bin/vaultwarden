@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# vaultwarden: accounts, organizations and items in the run's real Vaultwarden 1.37.5 (https://vault.example.com inside
+# the run's network), the fake for Bitwarden cloud and for a self-hosted Vaultwarden. Every command runs tools/vwadmin
+# in the stub container, which encrypts the way Bitwarden's clients do.
+#   vaultwarden user <email> [pbkdf2|argon2]      register an account and make its API key; its master password,
+#                                                 client_id and client_secret are then $VERIFY_RUN_DIR/data/vaultwarden/
+#                                                 <email>.password, .client_id and .client_secret (copy them into a box
+#                                                 with box put)
+#   vaultwarden org <owner> <org> <collection>    an organization of the owner with one collection
+#   vaultwarden member <owner> <org> <member> <read-only|edit>
+#   vaultwarden remove-member <owner> <org> <member>
+#   vaultwarden create <email> '<item json>'      {"type":"login|note|ssh|card","name","username","password","uris":[],
+#                                                 "notes","private_key","item_key":true,"org":"<org>","corrupt":true,
+#                                                 "bad_checksum":true (each URI's checksum is of another text),
+#                                                 "unsigned":true (fields as type 0, with no MAC)};
+#                                                 prints the id
+#   vaultwarden update <email> <id> '<item json>'
+#   vaultwarden trash <email> <id>
+#   vaultwarden archive <email> <id>
+#   vaultwarden change-password <email>           a new master password, written to <email>.password
+#   vaultwarden delete-user <email>               with the organizations it owns
+# Name accounts verify-<feature>-<n>-$(date +%s)@example.com and organizations verify-<feature>-<n>.
+set -euo pipefail
+: "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
+source "$VERIFY_SKILL/bin/env.sh"
+[[ -n "${VERIFY_STUB:-}" ]] || { echo "vaultwarden: no run environment; run bin/verify up" >&2; exit 2; }
+docker exec "$VERIFY_STUB" /tools/vwadmin "$@"

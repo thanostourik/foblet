@@ -2,9 +2,9 @@
 # touches: internal/service/service.go
 # covers: control GET /status, control GET /list
 # expects: list and status work for the configured user and for root (README.md:   `list` and `status` work for the configured user and for root.) -> Read as dev and root
-# expects: status reports the configured user, the store's entry count and that Passbolt is not connected (internal/service/service.go: GET /status, internal/service/service.go: current) -> Read as dev and root
+# expects: status reports the configured user, the store's entry count and that no source is connected (internal/service/service.go: GET /status, internal/service/service.go: current) -> Read as dev and root
 # expects: status shows each module with its login entry and where the entry is loaded from (internal/service/service.go: GET /status, internal/service/service.go: lookup) -> Read as dev and root
-# expects: status shows a module's login entry error when the entry is missing and Passbolt is not connected (internal/service/service.go: GET /status, internal/service/service.go: lookup) -> Read as dev and root
+# expects: status shows a module's login entry error when the entry is missing and no password manager is connected (internal/service/service.go: GET /status, internal/service/service.go: lookup) -> Read as dev and root
 # expects: list shows the store's entries as from the store (internal/service/service.go: GET /list) -> Read as dev and root, List as JSON
 # expects: control refuses a user who is neither root nor the configured user with 403 (internal/service/service.go: allow, internal/service/service.go: control) -> Refuse other user
 # expects: status shows Passbolt's address and entry count once connected (internal/service/service.go: GET /status) -> Connect Passbolt
@@ -32,15 +32,15 @@ body front-sc-b.example.com "https://$p-missing.example.com" | box put /dev/stdi
 body front-sc-c.example.com "https://$p-pb.example.com" | box put /dev/stdin "/root/$p-c.toml"
 for m in a b c; do box root foblet module add "/root/$p-$m.toml"; done
 
-step "Read as dev and root" "foblet status and foblet list work for dev and for root, and print the user, two store entries, Passbolt not connected, and each module with where its login entry is from."
+step "Read as dev and root" "foblet status and foblet list work for dev and for root, and print the user, two store entries, no source connected, and each module with where its login entry is from."
 for who in dev root; do
   box "$who" foblet status > "$EVIDENCE/status-$who.txt" || true
   grep -q -x 'user       dev' "$EVIDENCE/status-$who.txt"
   grep -q -x 'store      2 entries' "$EVIDENCE/status-$who.txt"
-  grep -q -x 'passbolt   not connected' "$EVIDENCE/status-$who.txt"
+  grep -q -x 'source     not connected' "$EVIDENCE/status-$who.txt"
   grep -q -F "login entry https://$p-gate.example.com: loaded from store" "$EVIDENCE/status-$who.txt"
   grep -q -F "front login for front-sc-b.example.com" "$EVIDENCE/status-$who.txt"
-  grep -q -F "no entry for \"https://$p-missing.example.com\" in the store, and Passbolt is not connected" "$EVIDENCE/status-$who.txt"
+  grep -q -F "no entry for \"https://$p-missing.example.com\" in the store, and no password manager is connected" "$EVIDENCE/status-$who.txt"
   box "$who" foblet list > "$EVIDENCE/list-$who.txt"
   grep -q -x "store     https://$p-gate.example.com" "$EVIDENCE/list-$who.txt"
   grep -q -x "store     $p-key" "$EVIDENCE/list-$who.txt"

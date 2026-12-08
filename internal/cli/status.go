@@ -40,7 +40,7 @@ func status(args []string) error {
 	}
 	switch connected := now.Source; {
 	case connected == nil:
-		fmt.Println("passbolt   not connected")
+		fmt.Println("source     not connected")
 	case connected.Refreshed.IsZero():
 		fmt.Printf("%-11s%s\n           %s\n", connected.Kind, connected.Where, problem(connected.Error))
 	case connected.Error != "":

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,25 +12,28 @@ import (
 
 	"github.com/thanostourik/foblet/internal/config"
 	"github.com/thanostourik/foblet/internal/source"
+	"github.com/thanostourik/foblet/internal/source/bitwarden"
 	"github.com/thanostourik/foblet/internal/source/passbolt"
 	"github.com/thanostourik/foblet/internal/store"
 )
 
-const connectUsage = "usage: sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]"
+const (
+	passboltUsage  = "usage: sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]"
+	bitwardenUsage = "usage: sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>]"
+)
 
 var connectKinds = map[string]func([]string) error{
-	"passbolt": connectPassbolt,
+	"passbolt":  connectPassbolt,
+	"bitwarden": connectBitwarden,
 }
 
 func connect(args []string) error {
-	if len(args) == 0 {
-		return errors.New(connectUsage)
+	for at, arg := range args {
+		if connectKind, ok := connectKinds[arg]; ok {
+			return connectKind(append(args[:at:at], args[at+1:]...))
+		}
 	}
-	connectKind, ok := connectKinds[args[0]]
-	if !ok {
-		return errors.New(connectUsage)
-	}
-	return connectKind(args[1:])
+	return errors.New(passboltUsage + "\n" + strings.Replace(bitwardenUsage, "usage:", "      ", 1))
 }
 
 func connectSource(settings any) error {
@@ -68,7 +72,7 @@ func connectPassbolt(args []string) error {
 		return err
 	}
 	if len(rest) != 0 {
-		return errors.New(connectUsage)
+		return errors.New(passboltUsage)
 	}
 	if err := needRoot("connect"); err != nil {
 		return err
@@ -110,4 +114,93 @@ func connectPassbolt(args []string) error {
 		return errors.New("no terminal to ask on: give --passphrase-file")
 	}
 	return connectSource(passbolt.Connection{Type: "passbolt", URL: strings.TrimRight(*address, "/"), Key: key, Passphrase: passphrase})
+}
+
+func connectBitwarden(args []string) error {
+	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
+	address := flags.String("url", "", "address of the web vault: https://vault.bitwarden.com, https://vault.bitwarden.eu or your own server")
+	clientID := flags.String("client-id", "", "client_id of the account's API key")
+	clientSecretFile := flags.String("client-secret-file", "", "file that holds the client_secret of the account's API key")
+	passwordFile := flags.String("password-file", "", "file that holds the account's master password")
+	rest, err := parse(flags, args)
+	if err != nil {
+		return err
+	}
+	if len(rest) != 0 {
+		return errors.New(bitwardenUsage)
+	}
+	if err := needRoot("connect"); err != nil {
+		return err
+	}
+	if *clientSecretFile == "-" && *passwordFile == "-" {
+		return errStdinTwice
+	}
+	if *address == "" {
+		if !onTerminal() {
+			return errors.New("no terminal to ask on: give --url, --client-id, --client-secret-file and --password-file")
+		}
+		if *address, err = ask("Bitwarden address (https://vault.bitwarden.com, https://vault.bitwarden.eu or your own server): "); err != nil {
+			return err
+		}
+	}
+	vault := bitwarden.WebVault(*address)
+	if !bitwarden.Encrypted(vault) {
+		return fmt.Errorf("foblet sends the API key to %s, so it must be an https:// address (or http:// on this machine)", vault)
+	}
+	if *clientID == "" {
+		if !onTerminal() {
+			return errors.New("no terminal to ask on: give --client-id")
+		}
+		if *clientID, err = ask("client_id of the account's API key: "); err != nil {
+			return err
+		}
+	}
+	clientSecret, err := secret(*clientSecretFile, "client_secret of the account's API key: ", "--client-secret-file")
+	if err != nil {
+		return err
+	}
+	password, err := secret(*passwordFile, "Master password: ", "--password-file")
+	if err != nil {
+		return err
+	}
+	device, err := bitwardenDevice()
+	if err != nil {
+		return err
+	}
+	return connectSource(bitwarden.Settings{Type: "bitwarden", URL: vault, ClientID: strings.TrimSpace(*clientID),
+		ClientSecret: clientSecret, Password: password, Device: device})
+}
+
+func secret(file, question, flagName string) (string, error) {
+	switch {
+	case file != "":
+		return readSecretFile(file)
+	case onTerminal():
+		return askHidden(question)
+	}
+	return "", fmt.Errorf("no terminal to ask on: give %s", flagName)
+}
+
+func newDeviceID() string {
+	id := make([]byte, 16)
+	rand.Read(id)
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[0:4], id[4:6], id[6:8], id[8:10], id[10:])
+}
+
+func bitwardenDevice() (string, error) {
+	opened, err := store.Open(config.StoreDir)
+	if err != nil {
+		return "", err
+	}
+	saved, err := opened.Source()
+	if err != nil || saved == nil {
+		return newDeviceID(), err
+	}
+	var previous bitwarden.Settings
+	if json.Unmarshal(saved, &previous) == nil && previous.Type == "bitwarden" && previous.Device != "" {
+		return previous.Device, nil
+	}
+	return newDeviceID(), nil
 }

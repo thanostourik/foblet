@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # launch.sh: create or reuse the run's environment: a Docker network of its own with no way out, MariaDB and a real
-# Passbolt, the stub container (bin/stub), the Passbolt admin account, and the run's test build of foblet that every box
+# Passbolt, a real Vaultwarden, the stub container (bin/stub), the Passbolt admin account, and the run's test build of foblet that every box
 # installs. A second call rebuilds foblet when its source changed and restarts the stub when its source changed.
 set -euo pipefail
 : "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
@@ -11,7 +11,7 @@ run=$cache/run/$VERIFY_RUN_ID
 prefix=verify-foblet-$VERIFY_RUN_ID
 label=verify-foblet.run=$VERIFY_RUN_ID
 network=$prefix
-mkdir -p "$run/data/passbolt" "$run/certs"
+mkdir -p "$run/data/passbolt" "$run/data/vaultwarden" "$run/certs"
 
 record() { grep -q -x -F "$*" "$run/record" 2> /dev/null || echo "$*" >> "$run/record"; }
 running() { [[ "$(docker inspect -f '{{.State.Running}}' "$1" 2> /dev/null)" == true ]]; }
@@ -32,14 +32,16 @@ cmp -s "$build/foblet" "$run/foblet" 2> /dev/null || { cp "$build/foblet" "$run/
 
 tools_hash=$(hash_of go.mod go.sum .agents/skills/verify-foblet/tools)
 tools=$cache/build/tools-$tools_hash
-if [[ ! -x "$tools/pbadmin" ]]; then
+if [[ ! -x "$tools/vwadmin" ]]; then
   echo "building the stub tools $tools_hash"
   mkdir -p "$tools"
   (cd "$root" && CGO_ENABLED=0 go build -o "$tools/upstream.tmp" ./.agents/skills/verify-foblet/tools/upstream/main.go &&
-    CGO_ENABLED=0 go build -o "$tools/pbadmin.tmp" ./.agents/skills/verify-foblet/tools/pbadmin/main.go)
+    CGO_ENABLED=0 go build -o "$tools/pbadmin.tmp" ./.agents/skills/verify-foblet/tools/pbadmin/main.go &&
+    CGO_ENABLED=0 go build -o "$tools/vwadmin.tmp" ./.agents/skills/verify-foblet/tools/vwadmin/main.go)
   cp "$VERIFY_SKILL/tools/box/stub-start.sh" "$tools/stub-start.sh"
   mv "$tools/upstream.tmp" "$tools/upstream"
   mv "$tools/pbadmin.tmp" "$tools/pbadmin"
+  mv "$tools/vwadmin.tmp" "$tools/vwadmin"
 fi
 
 flock -u 8
@@ -90,13 +92,26 @@ if [[ -n "$fresh_passbolt" ]] || ! running "$prefix-passbolt"; then
     -e PASSBOLT_PLUGINS_PASSWORD_EXPIRY_ENABLED=false passbolt/passbolt:5.18.0-3-ce > /dev/null
 fi
 
+if ! running "$prefix-vaultwarden"; then
+  docker rm -f "$prefix-vaultwarden" > /dev/null 2>&1 || true
+  rm -rf "$run/data/vaultwarden"
+  mkdir -p "$run/data/vaultwarden"
+  record container "$prefix-vaultwarden"
+  docker run -d --name "$prefix-vaultwarden" --label "$label" --network "$network" --network-alias vault.example.com --memory 128m \
+    --tmpfs /data:rw,size=64m -v "$run/certs:/certs:ro" -e DOMAIN=https://vault.example.com -e ROCKET_PORT=443 \
+    -e 'ROCKET_TLS={certs="/certs/server.crt",key="/certs/server.key"}' -e SIGNUPS_ALLOWED=true -e SIGNUPS_VERIFY=false \
+    -e I_REALLY_WANT_VOLATILE_STORAGE=true -e LOGIN_RATELIMIT_MAX_BURST=1000 -e LOGIN_RATELIMIT_SECONDS=1 \
+    vaultwarden/server:1.37.5 > /dev/null
+fi
+vaultwarden_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$prefix-vaultwarden")
+
 passbolt_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$prefix-passbolt")
-stub_memory=256m
-stub_version=$tools_hash-$stub_memory-$(sha256sum "$VERIFY_SKILL/tools/box/Dockerfile" | cut -c 1-8)-$passbolt_ip
+stub_memory=512m
+stub_version=$tools_hash-$stub_memory-$(sha256sum "$VERIFY_SKILL/tools/box/Dockerfile" | cut -c 1-8)-$passbolt_ip-$vaultwarden_ip
 if [[ "$(docker inspect -f '{{index .Config.Labels "verify-foblet.stub"}}' "$prefix-stub" 2> /dev/null)" != "$stub_version" ]] || ! running "$prefix-stub"; then
   docker rm -f "$prefix-stub" > /dev/null 2>&1 || true
   record container "$prefix-stub"
-  docker run -d --name "$prefix-stub" --label "$label" --label "verify-foblet.stub=$stub_version" --network "$network" -e "PASSBOLT_IP=$passbolt_ip" \
+  docker run -d --name "$prefix-stub" --label "$label" --label "verify-foblet.stub=$stub_version" --network "$network" -e "PASSBOLT_IP=$passbolt_ip" -e "VAULTWARDEN_IP=$vaultwarden_ip" \
     --memory "$stub_memory" -v "$tools:/tools:ro" -v "$run/certs:/certs:ro" -v "$run/data:/data" \
     --entrypoint /tools/stub-start.sh "$image" > /dev/null
 fi
@@ -116,6 +131,10 @@ until passbolt_ready; do
   fi
   sleep 0.5
 done
+until docker exec "$prefix-stub" curl -sf --max-time 2 -o /dev/null https://vault.example.com/alive; do
+  ((SECONDS < deadline)) || { echo "launch.sh: Vaultwarden did not answer" >&2; docker logs --tail 20 "$prefix-vaultwarden" >&2; exit 1; }
+  sleep 0.5
+done
 until docker exec "$prefix-stub" curl -s --max-time 2 -o /dev/null http://127.0.0.1:8080/requests/x; do
   ((SECONDS < deadline)) || { echo "launch.sh: the stub's admin port did not answer" >&2; docker logs --tail 20 "$prefix-stub" >&2; exit 1; }
   sleep 0.5
@@ -128,6 +147,7 @@ VERIFY_IMAGE=$image
 VERIFY_STUB=$prefix-stub
 VERIFY_STUB_IP=$stub_ip
 VERIFY_PASSBOLT=$prefix-passbolt
+VERIFY_VAULTWARDEN=$prefix-vaultwarden
 VERIFY_RUN_DIR=$run
 EOF
 mv "$run/env.tmp" "$run/env"
