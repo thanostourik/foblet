@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,9 +21,9 @@ import (
 	"github.com/thanostourik/foblet/internal/config"
 	"github.com/thanostourik/foblet/internal/entry"
 	"github.com/thanostourik/foblet/internal/module"
-	"github.com/thanostourik/foblet/internal/passbolt"
 	"github.com/thanostourik/foblet/internal/peer"
 	"github.com/thanostourik/foblet/internal/signer"
+	"github.com/thanostourik/foblet/internal/source"
 	"github.com/thanostourik/foblet/internal/store"
 )
 
@@ -30,7 +31,7 @@ type Status struct {
 	User       string
 	Store      int
 	StoreError string
-	Passbolt   *passbolt.Status
+	Source     *source.Status
 	Keys       []signer.KeyStatus
 	Modules    []ModuleStatus
 	Addresses  []address.Status
@@ -62,8 +63,8 @@ type service struct {
 type running struct {
 	config     *config.Config
 	modules    []module.Module
-	connection *passbolt.Connection
-	source     *passbolt.Source
+	saved      []byte
+	source     *source.Source
 	stopSource context.CancelFunc
 	signer     *signer.Signer
 	addresses  map[string]*address.Address
@@ -146,10 +147,13 @@ func (s *service) reload() error {
 	if err != nil {
 		return err
 	}
-	next := &running{config: cfg, modules: modules, addresses: map[string]*address.Address{}}
+	var opened *source.Source
 	if saved != nil {
-		next.connection = &passbolt.Connection{URL: saved.URL, Key: saved.Key, Passphrase: saved.Passphrase}
+		if opened, err = source.Open(saved); err != nil {
+			return err
+		}
 	}
+	next := &running{config: cfg, modules: modules, saved: saved, addresses: map[string]*address.Address{}}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -158,15 +162,15 @@ func (s *service) reload() error {
 		previous = &running{config: &config.Config{}}
 	}
 
-	if previous.source != nil && reflect.DeepEqual(previous.connection, next.connection) {
+	if previous.source != nil && bytes.Equal(previous.saved, next.saved) {
 		next.source, next.stopSource = previous.source, previous.stopSource
 	} else {
 		if previous.source != nil {
 			previous.stopSource()
 		}
-		if next.connection != nil {
+		if next.saved != nil {
 			ctx, stop := context.WithCancel(context.Background())
-			next.source, next.stopSource = passbolt.New(*next.connection), stop
+			next.source, next.stopSource = opened, stop
 			go next.source.Run(ctx)
 		}
 	}
@@ -203,18 +207,18 @@ func (s *service) lookup(ctx context.Context, key string) (entry.Entry, string, 
 	if ok {
 		return found, "store", nil
 	}
-	source := s.current().source
-	if source == nil {
+	connected := s.current().source
+	if connected == nil {
 		return entry.Entry{}, "", fmt.Errorf("no entry for %q in the store, and Passbolt is not connected", key)
 	}
-	found, ok, err = source.Find(ctx, key)
+	found, ok, err = connected.Find(ctx, key)
 	if err != nil {
 		return entry.Entry{}, "", err
 	}
 	if !ok {
-		return entry.Entry{}, "", fmt.Errorf("no entry for %q in the store or in Passbolt", key)
+		return entry.Entry{}, "", fmt.Errorf("no entry for %q in the store or in %s", key, connected.Name)
 	}
-	return found, "passbolt", nil
+	return found, connected.Kind, nil
 }
 
 func (s *service) current() *running {
@@ -250,7 +254,7 @@ func (s *service) control() *http.Server {
 		if now.source != nil {
 			now.source.WaitFirstAttempt(r.Context(), 5*time.Second)
 		}
-		// a lookup with an ended context does not wait for Passbolt: status reports what is there now
+		// a lookup with an ended context does not wait for the source: status reports what is there now
 		ctx, cancel := context.WithCancel(r.Context())
 		cancel()
 		status := Status{User: now.config.User, Keys: now.signer.Status(ctx)}
@@ -261,7 +265,7 @@ func (s *service) control() *http.Server {
 		status.Store = len(keys)
 		if now.source != nil {
 			sourceStatus := now.source.Status()
-			status.Passbolt = &sourceStatus
+			status.Source = &sourceStatus
 		}
 		for _, found := range now.modules {
 			moduleStatus := ModuleStatus{Name: found.Name, Hosts: found.Front.Hosts, Login: found.Front.Login}
@@ -286,9 +290,9 @@ func (s *service) control() *http.Server {
 		for _, key := range keys {
 			listed = append(listed, Listed{From: "store", Name: key})
 		}
-		if source := s.current().source; source != nil {
-			for _, item := range source.List() {
-				listed = append(listed, Listed{From: "passbolt", Name: item.Name, URIs: item.URIs})
+		if connected := s.current().source; connected != nil {
+			for _, item := range connected.List() {
+				listed = append(listed, Listed{From: connected.Kind, Name: item.Name, URIs: item.URIs})
 			}
 		}
 		return listed, nil
@@ -297,13 +301,13 @@ func (s *service) control() *http.Server {
 		if err := s.reload(); err != nil {
 			return nil, err
 		}
-		if source := s.current().source; source != nil {
+		if connected := s.current().source; connected != nil {
 			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 			defer cancel()
-			if source.Attempted() {
-				source.Refresh(ctx)
+			if connected.Attempted() {
+				connected.Refresh(ctx)
 			} else {
-				source.WaitFirstAttempt(ctx, 20*time.Second)
+				connected.WaitFirstAttempt(ctx, 20*time.Second)
 			}
 		}
 		return struct{}{}, nil

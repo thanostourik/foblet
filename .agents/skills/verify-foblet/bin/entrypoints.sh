@@ -14,8 +14,8 @@ awk '/commands := map\[string\]func/ { open = 1; next } open && /^\t}/ { open = 
     printf 'foblet %s\t%s\n' "$name" "$file"
   done
 
-file=internal/cli/entries.go
-grep -q 'kinds\[0\] != "passbolt"' "$file" && printf 'foblet connect passbolt\t%s\n' "$file"
+file=internal/cli/connect.go
+sed -n 's/^\t"\([a-z]*\)": *connect[A-Z][a-z]*,$/foblet connect \1/p' "$file" | sed "s|\$|\t$file|"
 
 file=internal/cli/module.go
 sed -n 's/.*case args\[0\] == "\([a-z]*\)".*/foblet module \1/p' "$file" | sed "s|\$|\t$file|"

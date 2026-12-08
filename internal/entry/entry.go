@@ -11,6 +11,12 @@ type Entry struct {
 	Note     string `json:"note,omitempty"`
 }
 
+type Item struct {
+	Name string
+	URIs []string
+	Entry
+}
+
 func Normalize(key string) string {
 	return strings.ToLower(strings.TrimRight(strings.TrimSpace(key), "/"))
 }

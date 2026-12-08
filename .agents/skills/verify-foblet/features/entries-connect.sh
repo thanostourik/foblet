@@ -1,20 +1,20 @@
 # Connect foblet to a Passbolt account with foblet connect passbolt: a good login is saved in the store, a bad one saves nothing.
-# touches: internal/cli/entries.go internal/passbolt/passbolt.go internal/store/store.go
+# touches: internal/cli/connect.go internal/source/source.go internal/source/passbolt/passbolt.go internal/store/store.go
 # covers: foblet connect passbolt
 # expects: connect passbolt connects foblet to one Passbolt account (README.md: ## `sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]`) -> Connect account A
-# expects: connect logs in once to check the server, key and passphrase, saves nothing when the login fails, and on a terminal asks for what was not given (README.md:   Connects foblet to one Passbolt account: the server's address, the account's private key (the recovery kit file that Passbolt gave you at setup), and the passphrase of that key. foblet logs in once to check them. If the login fails, nothing is saved. On a terminal it asks for what you did not give.; internal/cli/entries.go: connect, internal/passbolt/passbolt.go: New) -> Wrong passphrase saves nothing, Unreachable address saves nothing, Ask on a terminal
-# expects: connect saves the key and passphrase in the store so the service can log in after a reboot, and running it again connects to another account (README.md:   The key and passphrase are saved in the store, so the service can log in after a reboot. Run the command again to connect to another account or server.; internal/store/store.go: SetSource, internal/store/store.go: Source) -> Connect account A, Restart service, Connect account B, Failed login keeps account B
-# expects: connect saves the address without its trailing slash, the key as the file holds it, and the passphrase without its trailing line breaks (internal/cli/entries.go: connect) -> Connect account A
-# expects: connect reloads the service so it uses the new connection at once (internal/cli/entries.go: connect, internal/cli/apply.go: reloadService) -> Connect account A, Connect account B
-# expects: connect prints how many items the account has, as 1 entry or N entries (internal/cli/entries.go: connect, internal/cli/status.go: entries, internal/passbolt/passbolt.go: Status) -> Connect account A, Connect account B
-# expects: connect with anything but exactly passbolt prints its usage (internal/cli/entries.go: connect) -> Refuse usage and non-root
-# expects: connect refuses a user who is not root (internal/cli/entries.go: connect) -> Refuse usage and non-root
-# expects: connect refuses a key file and a passphrase file that are both "-" (internal/cli/entries.go: connect) -> Refuse without terminal
-# expects: connect with no terminal and no --url says to give all three flags (internal/cli/entries.go: connect) -> Refuse without terminal
-# expects: connect with no terminal and no --key-file says to give it (internal/cli/entries.go: connect) -> Refuse without terminal
-# expects: connect with no terminal and no --passphrase-file says to give it (internal/cli/entries.go: connect) -> Refuse without terminal
-# expects: connect with a key file that cannot be read fails with the reason (internal/cli/entries.go: connect) -> Refuse without terminal
-# expects: connect reads the key from standard input when the key file is "-" (internal/cli/entries.go: connect) -> Connect account B
+# expects: connect logs in once to check the server, key and passphrase, saves nothing when the login fails, and on a terminal asks for what was not given (README.md:   Connects foblet to one Passbolt account: the server's address, the account's private key (the recovery kit file that Passbolt gave you at setup), and the passphrase of that key. foblet logs in once to check them. If the login fails, nothing is saved. On a terminal it asks for what you did not give.; internal/cli/connect.go: connectPassbolt, internal/cli/connect.go: connectSource, internal/source/source.go: Open) -> Wrong passphrase saves nothing, Unreachable address saves nothing, Ask on a terminal
+# expects: connect saves the key and passphrase in the store so the service can log in after a reboot, and running it again connects to another account (README.md:   The key and passphrase are saved in the store, so the service can log in after a reboot. Run the command again to connect to another account or server.; internal/cli/connect.go: connectSource, internal/store/store.go: SetSource, internal/source/source.go: Open, internal/source/passbolt/passbolt.go: Open, internal/store/store.go: Source) -> Connect account A, Restart service, Connect account B, Failed login keeps account B
+# expects: connect saves the address without its trailing slash, the key as the file holds it, and the passphrase without its trailing line breaks (internal/cli/connect.go: connectPassbolt) -> Connect account A
+# expects: connect reloads the service so it uses the new connection at once (internal/cli/connect.go: connectSource, internal/cli/apply.go: reloadService) -> Connect account A, Connect account B
+# expects: connect prints how many items the account has, as 1 entry or N entries (internal/cli/connect.go: connectSource, internal/cli/status.go: entries, internal/source/source.go: Status) -> Connect account A, Connect account B
+# expects: connect with anything but exactly passbolt prints its usage (internal/cli/connect.go: connect, internal/cli/connect.go: connectKinds, internal/cli/connect.go: connectPassbolt) -> Refuse usage and non-root
+# expects: connect refuses a user who is not root (internal/cli/connect.go: connectPassbolt) -> Refuse usage and non-root
+# expects: connect refuses a key file and a passphrase file that are both "-" (internal/cli/connect.go: connectPassbolt) -> Refuse without terminal
+# expects: connect with no terminal and no --url says to give all three flags (internal/cli/connect.go: connectPassbolt) -> Refuse without terminal
+# expects: connect with no terminal and no --key-file says to give it (internal/cli/connect.go: connectPassbolt) -> Refuse without terminal
+# expects: connect with no terminal and no --passphrase-file says to give it (internal/cli/connect.go: connectPassbolt) -> Refuse without terminal
+# expects: connect with a key file that cannot be read fails with the reason (internal/cli/connect.go: connectPassbolt) -> Refuse without terminal
+# expects: connect reads the key from standard input when the key file is "-" (internal/cli/connect.go: connectPassbolt) -> Connect account B
 
 A=verify-entries-connect-1@example.com
 B=verify-entries-connect-2@example.com

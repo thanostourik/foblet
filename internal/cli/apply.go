@@ -106,7 +106,7 @@ func reloadService() error {
 		if err := run("systemctl", "restart", "foblet.service"); err != nil {
 			return err
 		}
-		// the service has just read everything: this call only waits for Passbolt's first answer
+		// the service has just read everything: this call only waits for the source's first answer
 		err = call(http.MethodPost, "/reload", &reloaded)
 	}
 	return err

@@ -1,0 +1,111 @@
+package passbolt
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/passbolt/go-passbolt/api"
+	"github.com/passbolt/go-passbolt/helper"
+
+	"github.com/thanostourik/foblet/internal/entry"
+)
+
+type Connection struct {
+	Type       string `json:"type"`
+	URL        string `json:"url"`
+	Key        string `json:"key"`
+	Passphrase string `json:"passphrase"`
+}
+
+type Fetcher struct {
+	connection Connection
+	client     *api.Client
+}
+
+func Open(saved []byte) (*Fetcher, string, error) {
+	var connection Connection
+	if err := json.Unmarshal(saved, &connection); err != nil {
+		return nil, "", err
+	}
+	return &Fetcher{connection: connection}, connection.URL, nil
+}
+
+func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
+	client, items, unreadable, err := fetch(ctx, f.client, f.connection)
+	f.client = client
+	return items, unreadable, err
+}
+
+func fetch(ctx context.Context, client *api.Client, connection Connection) (*api.Client, []entry.Item, int, error) {
+	if client == nil || !client.CheckSession(ctx) {
+		var err error
+		client, err = api.NewClient(&http.Client{Timeout: 30 * time.Second}, "foblet", connection.URL, connection.Key, connection.Passphrase)
+		if err != nil {
+			return nil, nil, 0, fmt.Errorf("the saved Passbolt key or passphrase is not usable: %w", err)
+		}
+		if err := client.Login(ctx); err != nil {
+			err = fmt.Errorf("Passbolt login at %s failed: %w", connection.URL, err)
+			// 400 is what Passbolt 5.18 answers for the key of a deleted account
+			if errors.Is(err, api.ErrEmptyAuthToken) || answered(err, http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound) {
+				err = refusedError{err}
+			}
+			return nil, nil, 0, err
+		}
+	}
+	resources, err := client.GetResources(ctx, &api.GetResourcesOptions{ContainSecret: true})
+	if err != nil {
+		err = fmt.Errorf("fetching from Passbolt at %s failed: %w", connection.URL, err)
+		if answered(err, http.StatusUnauthorized, http.StatusForbidden) {
+			err = refusedError{err}
+		}
+		// a new client next time, in case this one's session or caches are what failed
+		return nil, nil, 0, err
+	}
+	unreadable := 0
+	items := make([]entry.Item, 0, len(resources))
+	for _, resource := range resources {
+		if len(resource.Secrets) == 0 {
+			continue
+		}
+		resourceType, err := client.GetResourceTypeCached(ctx, resource.ResourceTypeID)
+		if err != nil {
+			return nil, nil, 0, fmt.Errorf("fetching from Passbolt at %s failed: %w", connection.URL, err)
+		}
+		_, metadata, secret, err := helper.GetResourceFieldMaps(client, resource, resource.Secrets[0], *resourceType, true)
+		if err != nil {
+			log.Printf("passbolt: item %s is left out, it cannot be read: %v", resource.ID, err)
+			unreadable++
+			continue
+		}
+		item := entry.Item{Name: helper.GetStringField(metadata, "name")}
+		item.Username = helper.GetStringField(metadata, "username")
+		item.Secret = helper.GetStringField(secret, "password")
+		item.Note = helper.GetStringField(secret, "description")
+		if uris, ok := metadata["uris"].([]any); ok {
+			for _, uri := range uris {
+				if text, ok := uri.(string); ok && text != "" {
+					item.URIs = append(item.URIs, text)
+				}
+			}
+		} else if uri := helper.GetStringField(metadata, "uri"); uri != "" {
+			item.URIs = []string{uri}
+		}
+		items = append(items, item)
+	}
+	return client, items, unreadable, nil
+}
+
+type refusedError struct{ error }
+
+func (refusedError) Refused() bool { return true }
+
+func answered(err error, codes ...int) bool {
+	var answer *api.APIError
+	return errors.As(err, &answer) && slices.Contains(codes, answer.StatusCode)
+}

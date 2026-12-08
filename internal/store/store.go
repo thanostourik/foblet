@@ -29,13 +29,6 @@ type Format struct {
 	Sealing string `json:"sealing"`
 }
 
-type Source struct {
-	Type       string `json:"type"`
-	URL        string `json:"url"`
-	Key        string `json:"key"`
-	Passphrase string `json:"passphrase"`
-}
-
 type record struct {
 	Key string `json:"key"`
 	entry.Entry
@@ -136,17 +129,17 @@ func (s *Store) Keys() ([]string, error) {
 	return keys, nil
 }
 
-func (s *Store) Source() (*Source, error) {
-	var source Source
-	ok, err := s.read(sourceFile, &source)
+func (s *Store) Source() ([]byte, error) {
+	var saved json.RawMessage
+	ok, err := s.read(sourceFile, &saved)
 	if !ok {
 		return nil, err
 	}
-	return &source, nil
+	return saved, nil
 }
 
-func (s *Store) SetSource(source Source) error {
-	return s.write(sourceFile, source)
+func (s *Store) SetSource(saved []byte) error {
+	return s.write(sourceFile, json.RawMessage(saved))
 }
 
 func entryFile(key string) string {

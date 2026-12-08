@@ -19,9 +19,9 @@ shorten() {
   line=$(grep -E "^\s*$name\s*=" "$file")
   [[ "$line" == *"= $to" ]] || { echo "test-build.sh: $1 has no '$name = $from' any more; update the Timers section of PROJECT.md and this script" >&2; exit 1; }
 }
-shorten internal/passbolt/passbolt.go refreshEvery 'time\.Minute' '3 * time.Second'
-shorten internal/passbolt/passbolt.go retryEvery '5 \* time\.Second' 'time.Second'
-shorten internal/passbolt/passbolt.go firstAnswerWait '30 \* time\.Second' '6 * time.Second'
+shorten internal/source/source.go refreshEvery 'time\.Minute' '3 * time.Second'
+shorten internal/source/source.go retryEvery '5 \* time\.Second' 'time.Second'
+shorten internal/source/source.go firstAnswerWait '30 \* time\.Second' '6 * time.Second'
 shorten internal/forward/jira.go failedLoginPause 'time\.Minute' '3 * time.Second'
 shorten internal/forward/jira.go wrongLoginPause 'time\.Hour' '6 * time.Second'
 shorten internal/forward/jira.go youngSession '10 \* time\.Second' '2 * time.Second'

@@ -38,21 +38,21 @@ func status(args []string) error {
 	} else {
 		fmt.Printf("store      %s\n", entries(now.Store))
 	}
-	switch {
-	case now.Passbolt == nil:
+	switch connected := now.Source; {
+	case connected == nil:
 		fmt.Println("passbolt   not connected")
-	case now.Passbolt.Refreshed.IsZero():
-		fmt.Printf("passbolt   %s\n           %s\n", now.Passbolt.URL, problem(now.Passbolt.Error))
-	case now.Passbolt.Error != "":
-		fmt.Printf("passbolt   %s, %s, fetched %s ago\n           %s\n", now.Passbolt.URL, entries(now.Passbolt.Entries),
-			time.Since(now.Passbolt.Refreshed).Round(time.Second), problem("the last fetch failed: "+now.Passbolt.Error))
+	case connected.Refreshed.IsZero():
+		fmt.Printf("%-11s%s\n           %s\n", connected.Kind, connected.Where, problem(connected.Error))
+	case connected.Error != "":
+		fmt.Printf("%-11s%s, %s, fetched %s ago\n           %s\n", connected.Kind, connected.Where, entries(connected.Entries),
+			time.Since(connected.Refreshed).Round(time.Second), problem("the last fetch failed: "+connected.Error))
 	default:
-		fmt.Printf("passbolt   %s, %s, fetched %s ago\n", now.Passbolt.URL, entries(now.Passbolt.Entries),
-			time.Since(now.Passbolt.Refreshed).Round(time.Second))
+		fmt.Printf("%-11s%s, %s, fetched %s ago\n", connected.Kind, connected.Where, entries(connected.Entries),
+			time.Since(connected.Refreshed).Round(time.Second))
 	}
 
-	if now.Passbolt != nil && now.Passbolt.Unreadable > 0 {
-		fmt.Printf("           items that could not be read and are left out: %d, see \"journalctl -u foblet\"\n", now.Passbolt.Unreadable)
+	if now.Source != nil && now.Source.Unreadable > 0 {
+		fmt.Printf("           items that could not be read and are left out: %d, see \"journalctl -u foblet\"\n", now.Source.Unreadable)
 	}
 
 	fmt.Println("\nssh keys   signer at", config.SSHSocket)

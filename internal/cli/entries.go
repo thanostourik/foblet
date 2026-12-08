@@ -1,18 +1,15 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/thanostourik/foblet/internal/config"
 	"github.com/thanostourik/foblet/internal/entry"
-	"github.com/thanostourik/foblet/internal/passbolt"
 	"github.com/thanostourik/foblet/internal/service"
 	"github.com/thanostourik/foblet/internal/store"
 )
@@ -126,76 +123,6 @@ func remove(args []string) error {
 	}
 	fmt.Printf("Removed the entry %q from the store.\n", args[0])
 	return nil
-}
-
-func connect(args []string) error {
-	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
-	address := flags.String("url", "", "address of the Passbolt server")
-	keyFile := flags.String("key-file", "", "file that holds the account's private key")
-	passphraseFile := flags.String("passphrase-file", "", "file that holds the key's passphrase")
-	kinds, err := parse(flags, args)
-	if err != nil {
-		return err
-	}
-	if len(kinds) != 1 || kinds[0] != "passbolt" {
-		return errors.New("usage: sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]")
-	}
-	if err := needRoot("connect"); err != nil {
-		return err
-	}
-	if *keyFile == "-" && *passphraseFile == "-" {
-		return errStdinTwice
-	}
-	if *address == "" {
-		if !onTerminal() {
-			return errors.New("no terminal to ask on: give --url, --key-file and --passphrase-file")
-		}
-		if *address, err = ask("Passbolt address (https://...): "); err != nil {
-			return err
-		}
-	}
-	if *keyFile == "" {
-		if !onTerminal() {
-			return errors.New("no terminal to ask on: give --key-file")
-		}
-		if *keyFile, err = ask("File with the account's private key: "); err != nil {
-			return err
-		}
-	}
-	key, err := readFile(*keyFile)
-	if err != nil {
-		return err
-	}
-	var passphrase string
-	switch {
-	case *passphraseFile != "":
-		if passphrase, err = readSecretFile(*passphraseFile); err != nil {
-			return err
-		}
-	case onTerminal():
-		if passphrase, err = askHidden("Passphrase of that key: "); err != nil {
-			return err
-		}
-	default:
-		return errors.New("no terminal to ask on: give --passphrase-file")
-	}
-
-	connection := passbolt.Connection{URL: strings.TrimRight(*address, "/"), Key: key, Passphrase: passphrase}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	probe := passbolt.New(connection)
-	if err := probe.Refresh(ctx); err != nil {
-		return fmt.Errorf("nothing was saved: %w", err)
-	}
-	opened, err := store.Open(config.StoreDir)
-	if err != nil {
-		return err
-	}
-	if err := opened.SetSource(store.Source{Type: "passbolt", URL: connection.URL, Key: key, Passphrase: passphrase}); err != nil {
-		return err
-	}
-	fmt.Printf("Connected to Passbolt at %s: it has %s for this account.\n", connection.URL, entries(probe.Status().Entries))
-	return reloadService()
 }
 
 func list(args []string) error {
