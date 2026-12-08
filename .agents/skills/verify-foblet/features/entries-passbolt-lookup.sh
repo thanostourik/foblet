@@ -1,7 +1,7 @@
 # Look up a Passbolt item by address or name, in older and newer item types, with the store first and Passbolt after rm.
 # touches: internal/entry/entry.go internal/source/source.go
 # covers: api.sock request, foblet list, foblet status, foblet set, foblet rm, foblet module add, control GET /list
-# expects: rm of a store entry leaves Passbolt's entry for the same address or name as the one used from then on (README.md:   Removes an entry from the store. If Passbolt has an entry for the same address or name, that one is used from then on.) -> Passbolt after rm
+# expects: rm of a store entry leaves Passbolt's entry for the same address or name as the one used from then on (README.md:   Removes an entry from the store. If the connected source has an entry for the same address or name, that one is used from then on.) -> Passbolt after rm
 # expects: foblet reads every item the connected account can see, of both item types (README.md: ## How entries map to Passbolt items; README.md:   foblet reads every item the connected account can see, of Passbolt's older and newer item types.) -> List items, Match by slash
 # expects: list shows each Passbolt item as passbolt, its name and its URIs (internal/source/source.go: List) -> List items
 # expects: an address is matched to the item that has it as its URI, whatever the case (README.md:   | foblet asks for | Passbolt item that matches |; README.md:   | --- | --- |; README.md:   | an address, such as `https://jira.example.com` | the item that has this address as its URI. Upper and lower case and a slash at the end do not matter. |; internal/source/source.go: matches, internal/entry/entry.go: Normalize) -> Match by case

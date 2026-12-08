@@ -18,6 +18,7 @@
 # expects: connect command with an extra word prints its usage, and connect with no kind lists it (internal/cli/connect.go: connect, internal/cli/connect.go: connectCommand) -> Refuse usage and non-root
 # expects: connect command refuses a user who is not root (internal/cli/connect.go: connectCommand) -> Refuse usage and non-root
 # expects: with no terminal and no --program, connect command says to give it, and on a terminal it asks for it (internal/cli/connect.go: connectCommand) -> Refuse usage and non-root, Ask on a terminal
+# expects: the program runs in a session of its own, so it cannot reach the terminal connect runs on (internal/source/command/command.go: Fetch) -> Ask on a terminal
 
 name=verify-entries-command-connect
 program=/usr/local/lib/foblet/sources/$name
@@ -122,10 +123,11 @@ step "Connect through a link" "A link that root owns, to the program, is accepte
 box root foblet connect command --program "/usr/local/bin/$name" 2> /dev/null | grep -q -x "Connected to the source program at /usr/local/bin/$name: it has 2 entries for this account."
 box root cat /var/lib/foblet/source.json | jq -e --arg program "/usr/local/bin/$name" '.program == $program and (has("secret") | not)' > /dev/null
 
-step "Ask on a terminal" "On a terminal, connect command with no flags asks for the program's path and connects."
+step "Ask on a terminal" "On a terminal, connect command with no flags asks for the program's path and connects; the program cannot open that terminal."
 printf '%s\n' "$program" | box root script -qefc "foblet connect command" /dev/null > "$EVIDENCE/connect-tty.txt"
 grep -q -F 'Full path of the source program: ' "$EVIDENCE/connect-tty.txt"
 grep -q -F "Connected to the source program at $program: it has 2 entries for this account." "$EVIDENCE/connect-tty.txt"
+grep -q -F "command: tty: no" "$EVIDENCE/connect-tty.txt"
 
 step "Service cannot use it" "A program that works when connect runs it, but cannot write its cache inside the service's sandbox, is saved, and connect fails saying the service cannot use it."
 box root sh -c "mkdir -p /var/cache/verify-$name && chown foblet /var/cache/verify-$name && cat > $program-cache && chmod 755 $program-cache" << SCRIPT

@@ -75,7 +75,7 @@ func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 	stdout := &headBuffer{limit: maxOutput}
 	stderr := &tailBuffer{limit: maxErrorOutput}
 	run.Stdout, run.Stderr = stdout, stderr
-	run.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	run.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if os.Geteuid() == 0 {
 		credential, err := serviceUser()
 		if err != nil {
@@ -99,7 +99,7 @@ func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 	}
 	var exited *exec.ExitError
 	switch {
-	case ctx.Err() == context.DeadlineExceeded:
+	case ctx.Err() == context.DeadlineExceeded && (run.ProcessState == nil || !run.ProcessState.Success()):
 		return nil, 0, fmt.Errorf("the source program %s did not finish within 30 seconds", program)
 	case errors.As(err, &exited) && exited.ExitCode() == refusedStatus:
 		return nil, 0, refusedError{fmt.Errorf("the source program %s refused: %s", program, orStatus(lastLine, err))}

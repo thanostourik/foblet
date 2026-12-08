@@ -181,15 +181,16 @@ files you read from when you are done. The service uses a new or changed entry a
 
 ### `sudo foblet rm <address or name>`
 
-Removes an entry from the store. If Passbolt has an entry for the same address or name, that one
-is used from then on.
+Removes an entry from the store. If the connected source has an entry for the same address or
+name, that one is used from then on.
 
 ### `sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]`
 
 Connects foblet to one Passbolt account: the server's address, the account's private key (the
 recovery kit file that Passbolt gave you at setup), and the passphrase of that key. foblet logs in
-once to check them. If the login fails, nothing is saved. On a terminal it asks for what you did
-not give.
+once to check them. If the login fails, nothing is saved. If the service then cannot fetch with
+it, `connect` says so and exits with an error, and the account stays saved. On a terminal it asks
+for what you did not give.
 
 ```sh
 sudo foblet connect passbolt --url https://passbolt.example.com --key-file /root/passbolt-key.asc --passphrase-file /root/passbolt-pass.txt
@@ -212,7 +213,8 @@ Vaultwarden. It replaces the connected source, Passbolt too.
   foblet needs it to decrypt them. The server never sees it.
 
 foblet logs in once and decrypts the account's items to check them. If that fails, nothing is
-saved. On a terminal it asks for what you did not give.
+saved. If the service then cannot fetch with it, `connect` says so and exits with an error, and the
+account stays saved. On a terminal it asks for what you did not give.
 
 ```sh
 sudo foblet connect bitwarden --url https://vault.example.com --client-id user.0e5e3f7c-… \
