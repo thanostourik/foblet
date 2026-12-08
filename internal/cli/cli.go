@@ -26,6 +26,8 @@ const usage = `foblet lets programs use credentials without being able to read t
   sudo foblet rm <address or name>      remove an entry from the store
   sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]
                                         fetch entries from a Passbolt account
+  sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>]
+                                        fetch entries from a Bitwarden or Vaultwarden account
   sudo foblet apply                     read /etc/foblet/foblet.toml and wire ssh, git and the service
   sudo foblet module add <file>         install a custom module file, such as a front login
   sudo foblet module rm <name>          remove a custom module

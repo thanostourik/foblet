@@ -11,7 +11,8 @@
 #   vaultwarden remove-member <owner> <org> <member>
 #   vaultwarden create <email> '<item json>'      {"type":"login|note|ssh|card","name","username","password","uris":[],
 #                                                 "notes","private_key","item_key":true,"org":"<org>","corrupt":true,
-#                                                 "bad_checksum":true (each URI's checksum is of another text)};
+#                                                 "bad_checksum":true (each URI's checksum is of another text),
+#                                                 "unsigned":true (fields as type 0, with no MAC)};
 #                                                 prints the id
 #   vaultwarden update <email> <id> '<item json>'
 #   vaultwarden trash <email> <id>

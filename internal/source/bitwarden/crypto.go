@@ -34,12 +34,15 @@ type key struct {
 var errWrongKey = errors.New("its check failed, so the key is wrong or the text was changed")
 
 func masterKey(password, salt string, settings kdf) ([]byte, error) {
-	switch settings.Type {
-	case 0:
+	switch {
+	case settings.Type == 0 && settings.Iterations >= 5000 && settings.Iterations <= 2000000:
 		return pbkdf2.Key(sha256.New, password, []byte(salt), settings.Iterations, 32)
-	case 1:
+	case settings.Type == 1 && settings.Iterations >= 2 && settings.Iterations <= 10 &&
+		settings.Memory >= 16 && settings.Memory <= 1024 && settings.Parallelism >= 1 && settings.Parallelism <= 16:
 		hashedSalt := sha256.Sum256([]byte(salt))
 		return argon2.IDKey([]byte(password), hashedSalt[:], uint32(settings.Iterations), uint32(settings.Memory)*1024, uint8(settings.Parallelism), 32), nil
+	case settings.Type == 0 || settings.Type == 1:
+		return nil, fmt.Errorf("the Bitwarden key derivation settings %+v are outside what Bitwarden allows", settings)
 	}
 	return nil, fmt.Errorf("Bitwarden key derivation %d is not supported", settings.Type)
 }
@@ -82,10 +85,12 @@ func decrypt(text string, with key) ([]byte, error) {
 	}
 	parts := strings.Split(rest, "|")
 	switch {
-	case number == 0 && len(parts) == 2:
-		return decryptCBC(parts[0], parts[1], "", key{encryption: with.encryption})
-	case number == 2 && len(parts) == 3:
+	case number == 0 && len(parts) == 2 && with.authentication == nil:
+		return decryptCBC(parts[0], parts[1], "", with)
+	case number == 2 && len(parts) == 3 && with.authentication != nil:
 		return decryptCBC(parts[0], parts[1], parts[2], with)
+	case number == 0 && with.authentication != nil, number == 2 && with.authentication == nil:
+		return nil, fmt.Errorf("Bitwarden encryption type %d does not fit its key", number)
 	case number == 0 || number == 2:
 		return nil, fmt.Errorf("Bitwarden encryption type %d with %d parts", number, len(parts))
 	}

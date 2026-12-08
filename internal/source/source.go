@@ -86,7 +86,7 @@ func Open(saved []byte) (*Source, error) {
 func (s *Source) Run(ctx context.Context) {
 	for {
 		wait := refreshEvery
-		if err := s.Refresh(ctx); err != nil && s.Status().Refreshed.IsZero() {
+		if err := s.Refresh(ctx); err != nil && !refused(err) && s.Status().Refreshed.IsZero() {
 			wait = retryEvery
 		}
 		select {

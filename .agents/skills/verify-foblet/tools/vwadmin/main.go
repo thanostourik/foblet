@@ -40,7 +40,7 @@ const (
   vwadmin remove-member <owner> <org> <member>
   vwadmin create <email> <item json>             {"type":"login|note|ssh|card","name","username","password","uris":[],
                                                  "notes","private_key","item_key":true,"org":"<org of the account>",
-                                                 "corrupt":true,"bad_checksum":true}; prints the id
+                                                 "corrupt":true,"bad_checksum":true,"unsigned":true}; prints the id
   vwadmin update <email> <id> <item json>        the same fields
   vwadmin trash <email> <id>                     move the item to the trash
   vwadmin change-password <email>                a new master password, written to <email>.password
@@ -83,6 +83,7 @@ type item struct {
 	Org         string   `json:"org"`
 	Corrupt     bool     `json:"corrupt"`
 	BadChecksum bool     `json:"bad_checksum"`
+	Unsigned    bool     `json:"unsigned"`
 }
 
 func main() {
@@ -498,6 +499,10 @@ func (a *account) saveItem(ctx context.Context, id string, it item) error {
 		value := encryptText(plain, with)
 		if it.Corrupt && value != nil {
 			return value.(string)[:len(value.(string))-4] + "AAA="
+		}
+		if it.Unsigned && value != nil {
+			parts := strings.Split(strings.TrimPrefix(value.(string), "2."), "|")
+			return "0." + parts[0] + "|" + parts[1]
 		}
 		return value
 	}

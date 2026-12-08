@@ -8,6 +8,7 @@
 # expects: an access token the server no longer takes is replaced by a new login, and the fetch goes on (internal/source/bitwarden/bitwarden.go: Fetch, internal/source/bitwarden/bitwarden.go: unauthorized) -> Master password changed keeps items
 # expects: a sync refused right after a new login is a refusal (internal/source/bitwarden/bitwarden.go: Fetch, internal/source/bitwarden/bitwarden.go: logIn) -> Deleted account drops items
 # expects: before the first fetch has worked, foblet tries again after the short retry (internal/source/source.go: Run) -> Retry before first fetch
+# expects: a refused login is tried again only at the next refresh, even before the first fetch has worked, so foblet does not hammer the login (internal/source/source.go: Run) -> Refused login waits
 
 t=$(date +%s)
 owner=verify-entries-bitwarden-sync-1-$t@example.com
@@ -124,3 +125,14 @@ vaultwarden delete-user "$bot"
 wait_for 20 sh -c "box dev foblet status > '$EVIDENCE/status-deleted.txt'; grep -q 'Bitwarden login at $url failed: the server answered 400' '$EVIDENCE/status-deleted.txt'"
 if listing | grep -q '^bitwarden '; then echo "the list still holds Bitwarden items"; exit 1; fi
 grep -q "^bitwarden  $url, 0 entries" "$EVIDENCE/status-deleted.txt"
+
+step "Refused login waits" "A service restarted after the account was deleted, so with no fetch that worked, logs in again only at the next refresh (3 s in this build), not at the 1 s retry: Vaultwarden sees at most 5 refused logins from the box in 7 s, where the retry makes 8 or more."
+ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$VERIFY_NETWORK\").IPAddress}}" "$(box name)")
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+box root systemctl restart foblet
+until=$(( $(date +%s) + 7 ))
+wait_for 15 sh -c "test \$(date +%s) -ge $until"
+docker logs --since "$since" "$VERIFY_VAULTWARDEN" 2>&1 | grep -F "Invalid client_id. IP: $ip." > "$EVIDENCE/refused-logins.txt" || true
+refused=$(wc -l < "$EVIDENCE/refused-logins.txt")
+test "$refused" -ge 1
+test "$refused" -le 5

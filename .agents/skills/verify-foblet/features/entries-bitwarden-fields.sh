@@ -13,6 +13,7 @@
 # expects: the SSH key is an SSH key item or a secure note named in [ssh] keys (README.md:   **The SSH key** is an item named `ssh-key` (or whatever name is in `[ssh] keys`): an SSH key item, or a secure note whose notes hold the whole private key file. Bitwarden's SSH keys have no passphrase.) -> SSH key items
 # expects: an item with a key of its own is decrypted with that key (internal/source/bitwarden/bitwarden.go: readItem, internal/source/bitwarden/crypto.go: symmetricKey) -> Front login item
 # expects: an address whose checksum does not match is left out of the item (internal/source/bitwarden/bitwarden.go: readItem, internal/source/bitwarden/bitwarden.go: uriChecksum) -> Checksum mismatch
+# expects: a field encrypted without its integrity check, under a key that has one, is unreadable (internal/source/bitwarden/crypto.go: decrypt) -> Unsigned item
 # expects: an item foblet cannot decrypt is left out and status counts it (README.md:   If two items match the same address or name, foblet uses neither and `foblet status` says so. An item that foblet cannot decrypt is left out, and `foblet status` counts it.; internal/source/bitwarden/bitwarden.go: read) -> Unreadable item
 # expects: two items for one address are both left unused and status says so (README.md:   If two items match the same address or name, foblet uses neither and `foblet status` says so. An item that foblet cannot decrypt is left out, and `foblet status` counts it.; internal/source/source.go: Find) -> Two items match
 # expects: a lookup found in Bitwarden says it was loaded from bitwarden (internal/service/service.go: lookup) -> Front login item, SSH key items
@@ -107,6 +108,13 @@ bad=$(vaultwarden create "$owner" "$(login "$p-damaged" u s "https://$p-damaged.
 wait_for 20 sh -c "box dev foblet status > '$EVIDENCE/status-unreadable.txt'; grep -q 'could not be read and are left out: 1' '$EVIDENCE/status-unreadable.txt'"
 box root journalctl -u foblet -o cat > "$EVIDENCE/journal.txt"
 grep -q "bitwarden: item $bad is left out, it cannot be read: its check failed" "$EVIDENCE/journal.txt"
+test "$(box dev foblet list | grep -c '^bitwarden ')" -eq 5
+
+step "Unsigned item" "A collection item whose fields carry no integrity check (type 0) is left out as unreadable, and the journal says why."
+unsigned=$(vaultwarden create "$owner" "$(login "$p-unsigned" u s "https://$p-unsigned.example.com" '' | jq -c --arg org "$org" '. + {org: $org, unsigned: true}')")
+wait_for 20 sh -c "box dev foblet status > '$EVIDENCE/status-unsigned.txt'; grep -q 'could not be read and are left out: 2' '$EVIDENCE/status-unsigned.txt'"
+box root journalctl -u foblet -o cat > "$EVIDENCE/journal-unsigned.txt"
+grep -q "bitwarden: item $unsigned is left out, it cannot be read: Bitwarden encryption type 0 does not fit its key" "$EVIDENCE/journal-unsigned.txt"
 test "$(box dev foblet list | grep -c '^bitwarden ')" -eq 5
 
 step "Checksum mismatch" "A login whose URI does not match its checksum is listed without that URI, and a request for the address finds no entry."
