@@ -43,7 +43,7 @@ type Status struct {
 	Unreadable int
 	Refreshed  time.Time
 	Error      string
-	Waiting    bool
+	Tried      time.Time
 }
 
 type Source struct {
@@ -64,6 +64,7 @@ type Source struct {
 	items      []entry.Item
 	unreadable int
 	refreshed  time.Time
+	tried      time.Time
 	err        error
 }
 
@@ -80,7 +81,7 @@ func Open(saved []byte) (*Source, error) {
 	}
 	fetcher, where, err := found.open(saved)
 	if err != nil {
-		return nil, fmt.Errorf("the %s source saved in the store: %w", found.name, err)
+		return nil, fmt.Errorf("the source saved in the store (%s): %w", found.name, err)
 	}
 	return &Source{Kind: head.Type, Name: found.name, where: where, fetcher: fetcher, started: time.Now(),
 		ready: make(chan struct{}), refreshing: make(chan struct{}, 1), attempted: make(chan struct{})}, nil
@@ -138,6 +139,7 @@ func (s *Source) Refresh(caller context.Context) error {
 	// runs before the unlock above: whoever waits for the first attempt then finds its result
 	defer s.firstAttempt.Do(func() { close(s.attempted) })
 	s.err = err
+	s.tried = time.Now()
 	// The source answered and refused the account: what was fetched with it goes too. When the
 	// source cannot be reached, it stays.
 	if refused(err) {
@@ -225,13 +227,12 @@ func (s *Source) List() []Listing {
 func (s *Source) Status() Status {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	status := Status{Kind: s.Kind, Where: s.where, Entries: len(s.items), Unreadable: s.unreadable, Refreshed: s.refreshed}
+	status := Status{Kind: s.Kind, Where: s.where, Entries: len(s.items), Unreadable: s.unreadable, Refreshed: s.refreshed, Tried: s.tried}
 	switch {
 	case s.err != nil:
 		status.Error = s.err.Error()
 	case s.refreshed.IsZero():
 		status.Error = s.notYet().Error()
-		status.Waiting = !s.Attempted()
 	}
 	return status
 }

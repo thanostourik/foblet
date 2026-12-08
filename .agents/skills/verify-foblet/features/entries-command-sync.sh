@@ -10,6 +10,7 @@
 # expects: a program that exits 0 and leaves a child holding its output still gives its entries (internal/source/command/command.go: Fetch) -> Child holding output
 # expects: whatever the program leaves running in its process group is stopped when it ends (README.md:   When it ends, foblet stops whatever it left running in its process group, so a helper that should keep running must start a session of its own (`setsid`).; internal/source/command/command.go: Fetch) -> Child holding output
 # expects: the program is checked again before each run, and one that others can now change is not run (internal/source/command/command.go: CheckProgram) -> Changeable program is not run
+# expects: a program that exits 77 near the time limit while a child holds its output is a refusal, not a timeout (internal/source/command/command.go: Fetch) -> Refusal at the limit
 # expects: before the first run has worked, foblet runs the program again after the short retry only during its first minute, then once a refresh (internal/source/source.go: Run) -> Failing from the start slows down
 
 name=verify-entries-command-sync
@@ -100,6 +101,17 @@ wait_for 20 sh -c "box dev foblet status > '$EVIDENCE/status-linger.txt'; grep -
 has_item "$h-lingered"
 wait_for 10 sh -c 'test "$(box root pgrep -c -u foblet)" -eq 1'
 source-program linger "$name" 0
+
+step "Refusal at the limit" "A program that exits 77 just before the time limit (2 s in this build) and leaves a child holding its output is a refusal, so the items go, not a run that did not finish."
+source-program exit "$name" 77
+source-program stderr "$name" 'verify refused late'
+source-program hang "$name" 1.3
+source-program linger "$name" 30
+wait_for 20 status_has status-refused-late.txt "PROBLEM: the last fetch failed: the source program $program refused: verify refused late"
+if listing | grep -q '^command '; then echo "the list still holds the program's items"; exit 1; fi
+source-program hang "$name" 0
+source-program linger "$name" 0
+source-program stderr "$name" ''
 
 step "Failing from the start slows down" "A service restarted while the program exits 1, so with no run that worked, runs it again at the 1 s retry only during its first refresh interval (3 s in this build), then once a refresh: at most 13 runs in 20 s, where retrying all along makes about 20."
 source-program exit "$name" 1

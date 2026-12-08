@@ -55,7 +55,7 @@ func connectSource(settings any) error {
 	if err != nil {
 		return err
 	}
-	interrupted, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	interrupted, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	ctx, cancel := context.WithTimeout(interrupted, time.Minute)
 	err = probe.Refresh(ctx)
 	cancel()
@@ -72,6 +72,7 @@ func connectSource(settings any) error {
 	}
 	status := probe.Status()
 	fmt.Printf("Connected to %s at %s: it has %s for this account.\n", probe.Name, status.Where, entries(status.Entries))
+	reloaded := time.Now()
 	if err := reloadService(); err != nil {
 		return err
 	}
@@ -82,8 +83,8 @@ func connectSource(settings any) error {
 	switch {
 	case now.Source == nil || now.Source.Error == "":
 		return nil
-	case now.Source.Waiting:
-		fmt.Println("The service is still on its first fetch from it: foblet status shows how that went.")
+	case now.Source.Tried.Before(reloaded):
+		fmt.Println("The service is still fetching from it: foblet status shows how that went.")
 		return nil
 	}
 	return fmt.Errorf("the service cannot use it, though: %s", now.Source.Error)

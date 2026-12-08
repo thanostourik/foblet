@@ -99,10 +99,10 @@ func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 	}
 	var exited *exec.ExitError
 	switch {
-	case ctx.Err() == context.DeadlineExceeded && (run.ProcessState == nil || !run.ProcessState.Success()):
-		return nil, 0, fmt.Errorf("the source program %s did not finish within 30 seconds", program)
 	case errors.As(err, &exited) && exited.ExitCode() == refusedStatus:
 		return nil, 0, refusedError{fmt.Errorf("the source program %s refused: %s", program, orStatus(lastLine, err))}
+	case ctx.Err() == context.DeadlineExceeded && (run.ProcessState == nil || !run.ProcessState.Success()):
+		return nil, 0, fmt.Errorf("the source program %s did not finish within 30 seconds", program)
 	// after a successful exit, Wait can still report a child holding the output or the time limit
 	case err != nil && (run.ProcessState == nil || !run.ProcessState.Success()):
 		return nil, 0, fmt.Errorf("the source program %s failed: %s", program, orStatus(lastLine, err))
