@@ -52,7 +52,18 @@ func Open(saved []byte) (*Fetcher, string, error) {
 		return nil, "", err
 	}
 	identity, api := endpoints(settings.URL)
-	return &Fetcher{settings: settings, identity: identity, api: api, client: &http.Client{Timeout: 30 * time.Second}}, settings.URL, nil
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: keepScheme}
+	return &Fetcher{settings: settings, identity: identity, api: api, client: client}, settings.URL, nil
+}
+
+func keepScheme(next *http.Request, via []*http.Request) error {
+	if next.URL.Scheme != via[0].URL.Scheme {
+		return fmt.Errorf("the server redirected to %s, which would send the API key over %s", next.URL.Redacted(), next.URL.Scheme)
+	}
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	return nil
 }
 
 func endpoints(address string) (identity, api string) {
