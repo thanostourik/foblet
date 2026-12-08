@@ -143,7 +143,7 @@ func connectBitwarden(args []string) error {
 			return err
 		}
 	}
-	vault := strings.TrimRight(*address, "/")
+	vault := bitwarden.WebVault(*address)
 	if !bitwarden.Encrypted(vault) {
 		return fmt.Errorf("foblet sends the API key to %s, so it must be an https:// address (or http:// on this machine)", vault)
 	}

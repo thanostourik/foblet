@@ -450,7 +450,7 @@ item that foblet cannot decrypt is left out, and `foblet status` counts it.
 foblet fetches all items when the service starts and again every minute. If the server cannot be
 reached, foblet keeps using what it fetched last. If it refuses the API key, for example because the
 key was rotated or the account was deleted, foblet drops what it fetched. If the master password was
-changed, foblet keeps what it fetched last, and `foblet status` says the saved master password does
+changed, foblet keeps what it fetched last, and `foblet status` says the master password does
 not unlock the account: run `foblet connect bitwarden` again.
 
 ## Using it

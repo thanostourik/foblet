@@ -81,7 +81,7 @@ expect_fail 'open /root/missing.txt: no such file or directory' box root foblet 
 no_source
 
 step "Wrong master password saves nothing" "A right API key with a wrong master password logs in but cannot decrypt: connect says the master password does not unlock the account and saves nothing."
-expect_fail "nothing was saved: the saved master password does not unlock the Bitwarden account at $url" box root foblet connect bitwarden --url "$url" --client-id "$(id_a)" --client-secret-file /root/a.secret --password-file /root/wrong.txt
+expect_fail "nothing was saved: the master password does not unlock the Bitwarden account at $url" box root foblet connect bitwarden --url "$url" --client-id "$(id_a)" --client-secret-file /root/a.secret --password-file /root/wrong.txt
 no_source
 
 step "Wrong client secret saves nothing" "A client secret the server refuses is a failed login with Vaultwarden's message, and nothing is saved."
@@ -94,8 +94,8 @@ expect_fail "nothing was saved: Bitwarden login at https://$h.example.com failed
 expect_fail "nothing was saved: Bitwarden login at https://$h.invalid failed:" box root foblet connect bitwarden --url "https://$h.invalid" --client-id "$(id_a)" --client-secret-file /root/a.secret --password-file /root/a.password
 no_source
 
-step "Connect account A" "connect with a trailing slash, a client id with spaces and a password file ending in line breaks prints 1 entry, saves the trimmed values and a device id, and status and list show the Bitwarden item."
-box root foblet connect bitwarden --url "$url/" --client-id " $(id_a) " --client-secret-file /root/a.secret --password-file /root/a-crlf.password | tee "$EVIDENCE/connect-a.txt"
+step "Connect account A" "connect with the address as copied from the browser (a trailing slash and #/login), a client id with spaces and a password file ending in line breaks prints 1 entry, saves the trimmed values and a device id, and status and list show the Bitwarden item."
+box root foblet connect bitwarden --url "$url/#/login" --client-id " $(id_a) " --client-secret-file /root/a.secret --password-file /root/a-crlf.password | tee "$EVIDENCE/connect-a.txt"
 grep -q -x "Connected to Bitwarden at $url: it has 1 entry for this account." "$EVIDENCE/connect-a.txt"
 box root cat /var/lib/foblet/source.json > "$EVIDENCE/source-a.json"
 jq -e --arg url "$url" --arg id "$(id_a)" --arg secret "$(cat "$accounts/$A.client_secret")" --arg password "$(cat "$accounts/$A.password")" \

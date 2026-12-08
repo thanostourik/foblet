@@ -72,6 +72,14 @@ func Encrypted(address string) bool {
 	return false
 }
 
+func WebVault(address string) string {
+	if parsed, err := url.Parse(address); err == nil {
+		parsed.RawQuery, parsed.Fragment, parsed.RawFragment = "", "", ""
+		address = parsed.String()
+	}
+	return strings.TrimRight(address, "/")
+}
+
 func keepEncrypted(next *http.Request, via []*http.Request) error {
 	if next.URL.Scheme != via[0].URL.Scheme || !Encrypted(next.URL.String()) {
 		return fmt.Errorf("the server redirected to %s, which would send the API key over %s", next.URL.Redacted(), next.URL.Scheme)
@@ -318,7 +326,7 @@ func (f *Fetcher) read(found *vault) ([]entry.Item, int, error) {
 	}
 	raw, err := decrypt(found.Profile.Key, unlock)
 	if errors.Is(err, errWrongKey) {
-		return nil, 0, fmt.Errorf("the saved master password does not unlock the Bitwarden account at %s", f.settings.URL)
+		return nil, 0, fmt.Errorf("the master password does not unlock the Bitwarden account at %s", f.settings.URL)
 	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("the Bitwarden account key cannot be read: %w", err)
