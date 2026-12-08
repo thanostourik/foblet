@@ -1,6 +1,6 @@
 # Password managers behind one source interface: Passbolt, Bitwarden and Vaultwarden, and any program
 
-Status: planned. Three stacked pull requests, built in this order.
+Status: built in three stacked pull requests (#13, #14, #16). Not yet checked against a real Bitwarden cloud account.
 
 ## Goal
 
