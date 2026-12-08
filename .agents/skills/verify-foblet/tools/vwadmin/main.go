@@ -40,11 +40,11 @@ const (
   vwadmin remove-member <owner> <org> <member>
   vwadmin create <email> <item json>             {"type":"login|note|ssh|card","name","username","password","uris":[],
                                                  "notes","private_key","item_key":true,"org":"<org of the account>",
-                                                 "corrupt":true}; prints the id
+                                                 "corrupt":true,"bad_checksum":true}; prints the id
   vwadmin update <email> <id> <item json>        the same fields
   vwadmin trash <email> <id>                     move the item to the trash
   vwadmin change-password <email>                a new master password, written to <email>.password
-  vwadmin delete-user <email>`
+  vwadmin delete-user <email>                    with the organizations it owns`
 )
 
 type key struct{ enc, mac []byte }
@@ -71,16 +71,17 @@ type account struct {
 }
 
 type item struct {
-	Type       string   `json:"type"`
-	Name       string   `json:"name"`
-	Username   string   `json:"username"`
-	Password   string   `json:"password"`
-	URIs       []string `json:"uris"`
-	Notes      string   `json:"notes"`
-	PrivateKey string   `json:"private_key"`
-	ItemKey    bool     `json:"item_key"`
-	Org        string   `json:"org"`
-	Corrupt    bool     `json:"corrupt"`
+	Type        string   `json:"type"`
+	Name        string   `json:"name"`
+	Username    string   `json:"username"`
+	Password    string   `json:"password"`
+	URIs        []string `json:"uris"`
+	Notes       string   `json:"notes"`
+	PrivateKey  string   `json:"private_key"`
+	ItemKey     bool     `json:"item_key"`
+	Org         string   `json:"org"`
+	Corrupt     bool     `json:"corrupt"`
+	BadChecksum bool     `json:"bad_checksum"`
 }
 
 func main() {
@@ -135,7 +136,13 @@ func run(ctx context.Context, args []string) error {
 	case command == "change-password" && len(args) == 2:
 		return a.changePassword(ctx)
 	case command == "delete-user" && len(args) == 2:
-		return a.call(ctx, http.MethodDelete, "/api/accounts", map[string]string{"masterPasswordHash": a.passwordHash()}, nil)
+		password := map[string]string{"masterPasswordHash": a.passwordHash()}
+		for _, org := range a.Orgs {
+			if err := a.call(ctx, http.MethodDelete, "/api/organizations/"+org.ID, password, nil); err != nil {
+				return err
+			}
+		}
+		return a.call(ctx, http.MethodDelete, "/api/accounts", password, nil)
 	}
 	return errors.New(usage)
 }
@@ -491,7 +498,11 @@ func (a *account) saveItem(ctx context.Context, id string, it item) error {
 	case "login":
 		uris := []map[string]any{}
 		for _, uri := range it.URIs {
-			sum := sha256.Sum256([]byte(uri))
+			checked := uri
+			if it.BadChecksum {
+				checked += "/other"
+			}
+			sum := sha256.Sum256([]byte(checked))
 			uris = append(uris, map[string]any{"uri": text(uri), "uriChecksum": text(base64.StdEncoding.EncodeToString(sum[:])), "match": nil})
 		}
 		cipherData["type"] = 1

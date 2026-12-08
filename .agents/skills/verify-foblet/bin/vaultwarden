@@ -10,12 +10,13 @@
 #   vaultwarden member <owner> <org> <member> <read-only|edit>
 #   vaultwarden remove-member <owner> <org> <member>
 #   vaultwarden create <email> '<item json>'      {"type":"login|note|ssh|card","name","username","password","uris":[],
-#                                                 "notes","private_key","item_key":true,"org":"<org>","corrupt":true};
+#                                                 "notes","private_key","item_key":true,"org":"<org>","corrupt":true,
+#                                                 "bad_checksum":true (each URI's checksum is of another text)};
 #                                                 prints the id
 #   vaultwarden update <email> <id> '<item json>'
 #   vaultwarden trash <email> <id>
 #   vaultwarden change-password <email>           a new master password, written to <email>.password
-#   vaultwarden delete-user <email>
+#   vaultwarden delete-user <email>               with the organizations it owns
 # Name accounts verify-<feature>-<n>-$(date +%s)@example.com and organizations verify-<feature>-<n>.
 set -euo pipefail
 : "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"

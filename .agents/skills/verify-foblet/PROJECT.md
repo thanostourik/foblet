@@ -18,19 +18,20 @@ Isolation level: full. Each run owns a Docker network with no way out (`--intern
   `verify-foblet-<run id>-`; boxes also carry `verify-foblet.feature=<feature>`. Run folder `.cache/run/<run id>/`.
 - Nothing is published on the host, so no port can clash and lanes are possible. No box can reach the internet:
   `*.example.com`, `*.atlassian.net` and `*.github.com` resolve to the stub (its dnsmasq), `passbolt.example.com` to
-  the run's Passbolt, anything else fails.
+  the run's Passbolt, `vault.example.com` to the run's Vaultwarden, anything else fails.
 - Rootless Docker: `--privileged` in a box gives root only inside the box's user namespace, mapped to the developer's own
   user. The box's systemd, users and files never touch the host.
 - Unreachable success paths: a real GitHub release signed with the real release key (the run's foblet holds the run's
-  own key, see Timers and update); a real Jira Server or Jira Cloud (a stub answers, see Stubs); a real directory service
-  for users (README Limits); arm64.
+  own key, see Timers and update); a real Jira Server or Jira Cloud (a stub answers, see Stubs); Bitwarden's cloud
+  (`vault.bitwarden.com`, Vaultwarden stands in for it); a real directory service for users (README Limits); arm64.
 
 ## Environment
 
 - `bin/launch.sh` builds what is missing, then creates or reuses: the network; MariaDB 11.8 (data on tmpfs, with
   `--innodb-snapshot-isolation=OFF`, which Passbolt needs for concurrent writes); Passbolt CE 5.18.0
   (`passbolt/passbolt:5.18.0-3-ce`, the version foblet's Passbolt code was checked against) at
-  `https://passbolt.example.com` with the run's certificate; the stub container (`tools/upstream`, dnsmasq, sshd); the
+  `https://passbolt.example.com` with the run's certificate; Vaultwarden 1.37.5 (`vaultwarden/server:1.37.5`, data on
+  tmpfs, sign-ups open, login rate limit raised) at `https://vault.example.com` with the run's certificate; the stub container (`tools/upstream`, dnsmasq, sshd); the
   Passbolt admin account `verify-admin@example.com`, a shared metadata key and the settings that allow v5 items.
 - The run's foblet is `bin/test-build.sh dev`: this checkout's source copied under `.cache/build/`, with shorter timers
   and the run's release key. `launch.sh` places it at `.cache/run/<id>/foblet`; each box mounts it at
@@ -41,23 +42,26 @@ Isolation level: full. Each run owns a Docker network with no way out (`--intern
 - First `bin/verify up` with images and builds cached: 10 s. With no build cache: about 50 s more (box image 40 s, Go
   builds 5 s). A second `up`: 0.5 s. A second `up` rebuilds foblet when `go.mod`, `go.sum`, `main.go`, `internal/` or
   `bin/test-build.sh` changed (new boxes use it; boxes already running keep theirs), and recreates the stub when
-  `tools/` or `tools/box/Dockerfile` changed or Passbolt got a new address (stub state is lost then).
+  `tools/` or `tools/box/Dockerfile` changed or Passbolt or Vaultwarden got a new address (stub state is lost then).
 - `bin/cleanup.sh` removes every container and network with the run's label and the run folder, then checks they are
-  gone. `bin/doctor.sh` checks the labels, that MariaDB, Passbolt and the stub run and answer, the admin account, and
+  gone. `bin/doctor.sh` checks the labels, that MariaDB, Passbolt, Vaultwarden and the stub run and answer, the admin account, and
   that the run's foblet runs. `bin/after-feature.sh` removes the feature's boxes.
 - Memory limits (about 1.5 times the use after 30 boxes at once each set up a Passbolt account and five Jira calls):
-  MariaDB 512 MB (302 used, tmpfs data included), Passbolt 256 MB (127), stub 256 MB (12 idle; it holds each request body, up to 32 MB, while it answers, so parallel big uploads need room), each box 128 MB (21).
+  MariaDB 512 MB (302 used, tmpfs data included), Passbolt 256 MB (127), Vaultwarden 128 MB (about 20), stub 256 MB (12 idle; it holds each request body, up to 32 MB, while it answers, so parallel big uploads need room), each box 128 MB (21).
 
 ## Sign-in and data
 
 There is no sign-in. Each box has root, `dev` (uid 1000, the configured user of `foblet install --user dev`) and `other`
-(uid 1001, any other Linux user). A fresh box has an empty store, no Passbolt connection, `user = "dev"`, `[ssh] keys = []`,
+(uid 1001, any other Linux user). A fresh box has an empty store, no source connected, `user = "dev"`, `[ssh] keys = []`,
 and no modules. Checked: `box up && box dev foblet status` prints `user dev`, `store 0 entries`, `source not
 connected`.
 
 Passbolt holds only the admin account at the start. Each feature makes its own accounts
 (`passbolt user verify-<feature>-1@example.com`), which see only their own items. Checked:
 `passbolt user verify-x-1@example.com && passbolt list verify-x-1@example.com` prints `null`.
+
+Vaultwarden starts empty. Each feature makes its own accounts (`vaultwarden user verify-<feature>-<n>-$(date
++%s)@example.com`), and its own organizations, which only their owner and members see.
 
 ## Timers and update
 
@@ -85,6 +89,13 @@ foblet says version `dev`, which `update` replaces with any release.
 **Passbolt** is real (5.18.0), not a stub. v4 items (`password-and-description`) and v5 items (encrypted metadata, with the
 account's personal key) can both be made. Check: `passbolt create <email> '{"type":"v5",...}'` prints an id and
 `foblet list` in a connected box shows the item's name.
+
+**Vaultwarden** is real (1.37.5), not a stub, and stands in for Bitwarden's cloud too: both speak the same API, and
+foblet only changes the address it reaches. `tools/vwadmin` (run in the stub container by `bin/vaultwarden`) makes
+accounts with PBKDF2 or Argon2id, organizations, read-only members, logins, secure notes, SSH keys and cards, items with
+their own key, damaged items and URIs whose checksum does not match, and encrypts them the way Bitwarden's clients do.
+Checked once against the official `bw` CLI 2025.12.0: it read every kind of item `vwadmin` made, and foblet read an
+item `bw` made.
 
 **The stub** (`tools/upstream/main.go`, one Go program in `verify-foblet-<id>-stub`) answers HTTPS on 443 with a
 certificate of the run's CA for `*.example.com`, `*.atlassian.net`, `api.media.atlassian.com`, `api.github.com` and
@@ -129,6 +140,11 @@ request: `stub requests <host>`.
   second box. Boot plus install: 2 to 3 s (deadline 30 s).
 - `pb-connect verify-<feature>-1@example.com`: makes the account if needed and runs `foblet connect passbolt` in the box;
   prints `Connected to Passbolt at https://passbolt.example.com: it has N entries for this account.`
+- `bw-connect <email>`: runs `foblet connect bitwarden --url https://vault.example.com ...` in the box with the
+  account's API key and master password; prints `Connected to Bitwarden at https://vault.example.com: it has N entries
+  for this account.`
+- `vaultwarden user|org|member|remove-member|create|update|trash|change-password|delete-user ...` (header of
+  `bin/vaultwarden`). `create` prints the item's id.
 - `passbolt user|create|update|delete|list|delete-user ...` (header of `bin/passbolt`). Make items before `pb-connect`,
   or wait for the next fetch (below).
 - `jira-entry <host> <user> <secret> [<front user>:<front password>]`: stub Jira plus the store entry, plus with a front
@@ -196,3 +212,10 @@ request: `stub requests <host>`.
   `.cache/release-key/private.pem`).
 - An item foblet cannot read: `passbolt create-raw <email> '<item json>'` (secret not JSON; add `"corrupt":true` for a
   secret that cannot be decrypted). Passbolt itself refuses a secret encrypted for another account and garbage armor.
+- Vaultwarden, like Bitwarden, leaves SSH key items out of the sync unless the client says it is version 2024.12.0 or
+  later (`Bitwarden-Client-Version`); foblet says 2025.1.0. Its names (the account's `name`) take at most 50 characters.
+- A Vaultwarden owner cannot be deleted while it owns an organization: `vaultwarden delete-user` deletes its
+  organizations first. Delete members before owners in `cleanup`.
+- Changing a Vaultwarden account's master password ends its access tokens (the next sync answers 401 `Invalid security
+  stamp`); deleting the account makes the next sync answer 401 `Invalid device id` and the API key login 400.
+- Argon2id accounts need 64 MB for each login: a box peaked at 95 of its 128 MB through `bw-connect` and a restart.
