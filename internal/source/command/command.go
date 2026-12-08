@@ -62,17 +62,19 @@ type output struct {
 
 func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 	program := f.settings.Program
-	if err := CheckProgram(program); err != nil {
+	checked, err := CheckProgram(program)
+	if err != nil {
 		return nil, 0, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, runFor)
 	defer cancel()
-	run := exec.CommandContext(ctx, program, "list")
+	run := exec.CommandContext(ctx, checked, "list")
 	run.Dir = "/"
 	run.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
 	run.Stdin = strings.NewReader(f.settings.Secret)
-	stderr := &cappedBuffer{limit: maxErrorOutput}
-	run.Stderr = stderr
+	stdout := &headBuffer{limit: maxOutput}
+	stderr := &tailBuffer{limit: maxErrorOutput}
+	run.Stdout, run.Stderr = stdout, stderr
 	run.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if os.Geteuid() == 0 {
 		credential, err := serviceUser()
@@ -83,14 +85,9 @@ func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 	}
 	run.Cancel = func() error { return syscall.Kill(-run.Process.Pid, syscall.SIGKILL) }
 	run.WaitDelay = time.Second
-	stdout, err := run.StdoutPipe()
-	if err != nil {
-		return nil, 0, err
-	}
 	if err := run.Start(); err != nil {
 		return nil, 0, fmt.Errorf("the source program %s cannot be started: %w", program, err)
 	}
-	printed, readErr := io.ReadAll(io.LimitReader(stdout, maxOutput+1))
 	err = run.Wait()
 	lastLine := ""
 	for _, line := range strings.Split(stderr.String(), "\n") {
@@ -105,18 +102,23 @@ func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 		return nil, 0, fmt.Errorf("the source program %s did not finish within 30 seconds", program)
 	case errors.As(err, &exited) && exited.ExitCode() == refusedStatus:
 		return nil, 0, refusedError{fmt.Errorf("the source program %s refused: %s", program, orStatus(lastLine, err))}
-	case err != nil:
+	// a child that still holds the output after a successful exit does not undo the exit
+	case err != nil && !errors.Is(err, exec.ErrWaitDelay):
 		return nil, 0, fmt.Errorf("the source program %s failed: %s", program, orStatus(lastLine, err))
-	case readErr != nil:
-		return nil, 0, fmt.Errorf("the output of the source program %s cannot be read: %w", program, readErr)
-	case len(printed) > maxOutput:
+	case stdout.cut:
 		return nil, 0, fmt.Errorf("the source program %s printed more than 16 MB", program)
 	}
 	var parsed output
-	decoder := json.NewDecoder(bytes.NewReader(printed))
+	decoder := json.NewDecoder(bytes.NewReader(stdout.data))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&parsed); err != nil {
 		return nil, 0, fmt.Errorf("the source program %s printed something other than its items as JSON: %w", program, err)
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, 0, fmt.Errorf("the source program %s printed something after its items", program)
+	}
+	if parsed.Items == nil {
+		return nil, 0, fmt.Errorf("the source program %s printed no \"items\" list", program)
 	}
 	items := []entry.Item{}
 	unreadable := 0
@@ -156,59 +158,84 @@ func orStatus(line string, err error) string {
 	return line
 }
 
-type cappedBuffer struct {
+type headBuffer struct {
+	data  []byte
+	limit int
+	cut   bool
+}
+
+func (b *headBuffer) Write(data []byte) (int, error) {
+	kept := data
+	if room := b.limit - len(b.data); len(kept) > room {
+		kept, b.cut = kept[:room], true
+	}
+	b.data = append(b.data, kept...)
+	return len(data), nil
+}
+
+type tailBuffer struct {
 	bytes.Buffer
 	limit int
 }
 
-func (b *cappedBuffer) Write(data []byte) (int, error) {
-	if room := b.limit - b.Len(); room > 0 {
-		b.Buffer.Write(data[:min(room, len(data))])
+func (b *tailBuffer) Write(data []byte) (int, error) {
+	b.Buffer.Write(data)
+	if over := b.Len() - b.limit; over > 0 {
+		b.Next(over)
 	}
 	return len(data), nil
 }
 
-func CheckProgram(program string) error {
+func CheckProgram(program string) (string, error) {
 	if !filepath.IsAbs(program) {
-		return fmt.Errorf("the source program must be given by its full path, not %q", program)
+		return "", fmt.Errorf("the source program must be given by its full path, not %q", program)
 	}
-	given := filepath.Clean(program)
-	for at := given; ; at = filepath.Dir(at) {
+	info, err := os.Lstat("/")
+	if err != nil {
+		return "", err
+	}
+	if err := onlyRootChanges("/", info); err != nil {
+		return "", err
+	}
+	resolved, rest, links := "/", strings.Split(program, "/"), 0
+	for len(rest) > 0 {
+		name := rest[0]
+		rest = rest[1:]
+		if name == "" || name == "." {
+			continue
+		}
+		at := filepath.Join(resolved, name)
 		info, err := os.Lstat(at)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if err := onlyRootChanges(at, info); err != nil {
-			return err
+			return "", err
 		}
-		if at == "/" {
-			break
+		if info.Mode()&os.ModeSymlink == 0 {
+			resolved = at
+			continue
 		}
-	}
-	resolved, err := filepath.EvalSymlinks(given)
-	if err != nil {
-		return err
-	}
-	for at := resolved; ; at = filepath.Dir(at) {
-		info, err := os.Stat(at)
+		if links++; links > 40 {
+			return "", fmt.Errorf("the source program %s goes through too many symbolic links", program)
+		}
+		target, err := os.Readlink(at)
 		if err != nil {
-			return err
+			return "", err
 		}
-		if err := onlyRootChanges(at, info); err != nil {
-			return err
+		if filepath.IsAbs(target) {
+			resolved = "/"
 		}
-		if at == "/" {
-			break
-		}
+		rest = append(strings.Split(target, "/"), rest...)
 	}
-	info, err := os.Stat(resolved)
+	info, err = os.Stat(resolved)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
-		return fmt.Errorf("the source program %s is not an executable file", program)
+		return "", fmt.Errorf("the source program %s is not an executable file", program)
 	}
-	return nil
+	return resolved, nil
 }
 
 func onlyRootChanges(at string, info os.FileInfo) error {

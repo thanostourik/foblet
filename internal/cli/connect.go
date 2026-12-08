@@ -197,7 +197,7 @@ func connectCommand(args []string) error {
 			return err
 		}
 	}
-	if err := command.CheckProgram(*program); err != nil {
+	if _, err := command.CheckProgram(*program); err != nil {
 		return err
 	}
 	settings := command.Settings{Type: "command", Program: filepath.Clean(*program)}

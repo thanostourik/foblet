@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # source-program: a program for "foblet connect command" in the feature's box (BOX picks another), at
 # /usr/local/lib/foblet/sources/<name>, owned by root, mode 755. It prints the items set with "items", writes the lines
-# set with "stderr" on standard error, waits "hang" seconds, then exits with the status set with "exit". Each run also
+# set with "stderr" on standard error, waits "hang" seconds, leaves a child that holds its standard output and error for
+# "linger" seconds, then exits with the status set with "exit". Each run also
 # writes on standard error: "args: <its arguments>", "user: <user> cwd: <folder> env: <names of its environment>" and
 # "secret: <first 16 hex characters of the SHA-256 of standard input>".
 #   source-program install <name>                    install it, printing nothing and exiting 0
@@ -9,6 +10,7 @@
 #   source-program stderr <name> '<text>'            what it writes on standard error, '' for nothing
 #   source-program exit <name> <status>
 #   source-program hang <name> <seconds>
+#   source-program linger <name> <seconds>          0 for no child
 # Its settings are files in /usr/local/share/verify-source/<name>/, owned by root, mode 644.
 set -euo pipefail
 : "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
@@ -31,12 +33,15 @@ echo "secret: \$secret" >&2
 cat "\$dir/stderr" >&2
 sleep "\$(cat "\$dir/hang")"
 cat "\$dir/items"
+linger=\$(cat "\$dir/linger")
+[ "\$linger" = 0 ] || sleep "\$linger" &
 exit "\$(cat "\$dir/exit")"
 SCRIPT
     set_file items '{"items":[]}'
     set_file stderr ''
     set_file hang 0
+    set_file linger 0
     set_file exit 0 ;;
-  items | stderr | exit | hang) set_file "$command" "${3?usage: see the header of bin/source-program}" ;;
+  items | stderr | exit | hang | linger) set_file "$command" "${3?usage: see the header of bin/source-program}" ;;
   *) echo "source-program: unknown command $command" >&2; exit 2 ;;
 esac

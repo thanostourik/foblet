@@ -6,7 +6,8 @@
 # expects: exit status 0 gives the entries, 77 drops what was fetched, any other status or no end within 30 seconds keeps the last fetch and status shows the program's last stderr line, and every stderr line goes to the journal (README.md:   Exit status 0: these are the entries. Exit status 77 (`EX_NOPERM`): the password manager refused the account, and foblet drops what it fetched before. Any other exit status, or no end within 30 seconds: foblet keeps what it fetched last, and `foblet status` shows the last line the program wrote on standard error. Every line it writes on standard error goes to foblet's journal (`journalctl -u foblet`).; internal/source/command/command.go: Fetch, internal/source/command/command.go: orStatus) -> Failure keeps items, Too long keeps items, Refusal drops items
 # expects: a program that runs too long is stopped with everything it started (internal/source/command/command.go: Fetch) -> Too long keeps items
 # expects: output over 16 MB fails the run (README.md:   It prints the entries on standard output, as JSON, at most 16 MB:; internal/source/command/command.go: Fetch) -> Failure keeps items
-# expects: standard error beyond 64 KB is cut, and the run goes on (internal/source/command/command.go: Write) -> Failure keeps items
+# expects: standard error beyond 64 KB keeps its last 64 KB, so status still shows the last line, and the run goes on (README.md:   seconds: foblet keeps what it fetched last, and `foblet status` shows the last line the program wrote on standard error. The last 64 KB it writes on standard error go to foblet's journal (`journalctl -u foblet`), one line at a time.; internal/source/command/command.go: Write) -> Failure keeps items
+# expects: a program that exits 0 and leaves a child holding its output still gives its entries (internal/source/command/command.go: Fetch) -> Child holding output
 # expects: the program is checked again before each run, and one that others can now change is not run (internal/source/command/command.go: CheckProgram) -> Changeable program is not run
 
 name=verify-entries-command-sync
@@ -42,7 +43,7 @@ wait_for 20 status_has status-unreadable.txt 'could not be read and are left out
 box root journalctl -u foblet -o cat | grep -q -F 'command: item 3 is left out, it has neither a name nor a URI'
 has_item "$h-login"
 
-step "Failure keeps items" "A run that exits 1 is shown with its last stderr line and keeps the items; so does output over 16 MB; stderr over 64 KB is cut without failing the run; every stderr line is in the journal."
+step "Failure keeps items" "A run that exits 1 is shown with its last stderr line and keeps the items; so does output over 16 MB; stderr over 64 KB is cut to its end without failing the run, so a failure after it still shows its last line; every stderr line is in the journal."
 source-program stderr "$name" $'verify first line\nverify vault unreachable\n'
 source-program exit "$name" 1
 wait_for 20 status_has status-failed.txt "PROBLEM: the last fetch failed: the source program $program failed: verify vault unreachable"
@@ -59,6 +60,10 @@ items "$(login "$h-login" secret-2)"
 box root sh -c "head -c 200000 /dev/zero | tr '\\0' 'x' > /usr/local/share/verify-source/$name/stderr"
 wait_for 20 status_has status-long-stderr.txt "$program, 1 entry, fetched"
 if grep -q PROBLEM "$EVIDENCE/status-long-stderr.txt"; then echo "a long stderr failed the run"; exit 1; fi
+box root sh -c "printf '\\nverify last words\\n' >> /usr/local/share/verify-source/$name/stderr"
+source-program exit "$name" 1
+wait_for 20 status_has status-long-stderr-failed.txt "PROBLEM: the last fetch failed: the source program $program failed: verify last words"
+source-program exit "$name" 0
 source-program stderr "$name" ''
 
 step "Too long keeps items" "A run that goes past the time limit (shortened in the run) is stopped, with the child it started, and status says it did not finish within 30 seconds; the items stay."
@@ -81,3 +86,12 @@ source-program exit "$name" 77
 wait_for 20 status_has status-refused.txt "PROBLEM: the last fetch failed: the source program $program refused: verify account removed"
 grep -q "^command    $program, 0 entries" "$EVIDENCE/status-refused.txt"
 if listing | grep -q '^command '; then echo "the list still holds the program's items"; exit 1; fi
+
+step "Child holding output" "A program that prints a new item, exits 0 and leaves a child holding its output for 5 s still gives its entries, with no problem in status."
+items "$(login "$h-login" secret-2),{\"name\":\"$h-lingered\",\"note\":\"n\"}"
+source-program exit "$name" 0
+source-program stderr "$name" ''
+source-program linger "$name" 5
+wait_for 20 sh -c "box dev foblet status > '$EVIDENCE/status-linger.txt'; grep -q '^command    $program, 2 entries, fetched' '$EVIDENCE/status-linger.txt' && ! grep -q PROBLEM '$EVIDENCE/status-linger.txt'"
+has_item "$h-lingered"
+source-program linger "$name" 0

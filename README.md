@@ -229,8 +229,8 @@ entries. The program's calling convention is below, under
 [A password manager foblet does not include](#a-password-manager-foblet-does-not-include).
 
 - `--program`: the program's full path. Only a program that root alone can change is accepted:
-  root must own it and every folder above it, and nobody else may write to them. foblet checks
-  this again before each run.
+  root must own it, every folder above it and every symbolic link on the way to it, and nobody
+  else may write to them. foblet checks this again before each run, and runs the file it checked.
 - `--secret-file`: an optional secret, such as the password manager's token, saved in the store
   and given to the program on standard input at each run.
 
@@ -491,14 +491,15 @@ and treats what it prints like the items of any other source: the same lookup, `
   ]}
   ```
 
-  `name`, `uris`, `username`, `secret` and `note` may each be left out. A field foblet does not
-  know fails the whole run, so a misspelt field is not quietly an empty secret. An item with
+  `items` must be there, even when it is empty, and nothing may follow the JSON. `name`, `uris`,
+  `username`, `secret` and `note` may each be left out. A field foblet does not know fails the
+  whole run, so a misspelt field is not quietly an empty secret. An item with
   neither a name nor a URI is left out, and `foblet status` counts it.
 - Exit status 0: these are the entries. Exit status 77 (`EX_NOPERM`): the password manager refused
   the account, and foblet drops what it fetched before. Any other exit status, or no end within 30
   seconds: foblet keeps what it fetched last, and `foblet status` shows the last line the program
-  wrote on standard error. Every line it writes on standard error goes to foblet's journal
-  (`journalctl -u foblet`).
+  wrote on standard error. The last 64 KB it writes on standard error go to foblet's journal
+  (`journalctl -u foblet`), one line at a time.
 
 An example, for entries kept in a file that only root and the foblet user can read:
 
