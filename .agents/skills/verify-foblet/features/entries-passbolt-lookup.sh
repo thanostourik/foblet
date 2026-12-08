@@ -1,16 +1,16 @@
 # Look up a Passbolt item by address or name, in older and newer item types, with the store first and Passbolt after rm.
-# touches: internal/entry/entry.go internal/passbolt/passbolt.go
+# touches: internal/entry/entry.go internal/source/source.go
 # covers: api.sock request, foblet list, foblet status, foblet set, foblet rm, foblet module add, control GET /list
 # expects: rm of a store entry leaves Passbolt's entry for the same address or name as the one used from then on (README.md:   Removes an entry from the store. If Passbolt has an entry for the same address or name, that one is used from then on.) -> Passbolt after rm
 # expects: foblet reads every item the connected account can see, of both item types (README.md: ## How entries map to Passbolt items; README.md:   foblet reads every item the connected account can see, of Passbolt's older and newer item types.) -> List items, Match by slash
-# expects: list shows each Passbolt item as passbolt, its name and its URIs (internal/passbolt/passbolt.go: List) -> List items
-# expects: an address is matched to the item that has it as its URI, whatever the case (README.md:   | foblet asks for | Passbolt item that matches |; README.md:   | --- | --- |; README.md:   | an address, such as `https://jira.example.com` | the item that has this address as its URI. Upper and lower case and a slash at the end do not matter. |; internal/passbolt/passbolt.go: matches, internal/entry/entry.go: Normalize) -> Match by case
-# expects: an address is matched to the item that has it as its URI, whatever the slash at the end (README.md:   | an address, such as `https://jira.example.com` | the item that has this address as its URI. Upper and lower case and a slash at the end do not matter. |; internal/passbolt/passbolt.go: matches, internal/entry/entry.go: Normalize) -> Match by slash
-# expects: a name is matched to the item with this name, whatever the case (README.md:   | a name, such as `ssh-key` | the item with this name. Upper and lower case do not matter. |; internal/passbolt/passbolt.go: matches) -> Match by name
-# expects: a key with :// is an address and matches only URIs, never an item's name (internal/entry/entry.go: IsAddress, internal/passbolt/passbolt.go: matches) -> Address is not a name
-# expects: a key that no item matches finds nothing (internal/passbolt/passbolt.go: Find) -> Match nothing
-# expects: if two items match the same address, foblet uses neither and status says so, and foblet set of the entry makes it used (README.md:   If two items match the same address or name, foblet uses neither and `foblet status` says so. Keep one, or save the one to use with `foblet set`. An item that foblet cannot read is left out, and `foblet status` counts it.; internal/passbolt/passbolt.go: Find) -> Two items match
-# expects: when Passbolt refuses the account at boot, a lookup answers that error (internal/passbolt/passbolt.go: Find) -> Passbolt refuses at boot
+# expects: list shows each Passbolt item as passbolt, its name and its URIs (internal/source/source.go: List) -> List items
+# expects: an address is matched to the item that has it as its URI, whatever the case (README.md:   | foblet asks for | Passbolt item that matches |; README.md:   | --- | --- |; README.md:   | an address, such as `https://jira.example.com` | the item that has this address as its URI. Upper and lower case and a slash at the end do not matter. |; internal/source/source.go: matches, internal/entry/entry.go: Normalize) -> Match by case
+# expects: an address is matched to the item that has it as its URI, whatever the slash at the end (README.md:   | an address, such as `https://jira.example.com` | the item that has this address as its URI. Upper and lower case and a slash at the end do not matter. |; internal/source/source.go: matches, internal/entry/entry.go: Normalize) -> Match by slash
+# expects: a name is matched to the item with this name, whatever the case (README.md:   | a name, such as `ssh-key` | the item with this name. Upper and lower case do not matter. |; internal/source/source.go: matches) -> Match by name
+# expects: a key with :// is an address and matches only URIs, never an item's name (internal/entry/entry.go: IsAddress, internal/source/source.go: matches) -> Address is not a name
+# expects: a key that no item matches finds nothing (internal/source/source.go: Find) -> Match nothing
+# expects: if two items match the same address, foblet uses neither and status says so, and foblet set of the entry makes it used (README.md:   If two items match the same address or name, foblet uses neither and `foblet status` says so. Keep one, or save the one to use with `foblet set`. An item that foblet cannot read is left out, and `foblet status` counts it.; internal/source/source.go: Find) -> Two items match
+# expects: when Passbolt refuses the account at boot, a lookup answers that error (internal/source/source.go: Find) -> Passbolt refuses at boot
 
 email=verify-entries-passbolt-lookup-$(date +%s)@example.com
 h=verify-entries-passbolt-lookup

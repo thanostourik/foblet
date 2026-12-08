@@ -1,9 +1,9 @@
 # Use a Passbolt item's username, password and description as a login, a front login, a Jira Cloud login and an SSH key.
-# touches: internal/passbolt/passbolt.go
+# touches: internal/source/passbolt/passbolt.go
 # covers: api.sock request, foblet jira api, foblet module add, foblet apply, ssh-agent List
-# expects: the entry's username is the item's Username (README.md:   | part of the entry | where it is in the item |; README.md:   | --- | --- |; README.md:   | username | Username |; internal/passbolt/passbolt.go: Find) -> Login item
-# expects: the entry's secret is the item's Password (README.md:   | secret | Password |; internal/passbolt/passbolt.go: Find) -> Login item
-# expects: the entry's note is the item's Description, the encrypted one (README.md:   | note | Description (the encrypted one) |; internal/passbolt/passbolt.go: Find) -> SSH key item
+# expects: the entry's username is the item's Username (README.md:   | part of the entry | where it is in the item |; README.md:   | --- | --- |; README.md:   | username | Username |; internal/source/passbolt/passbolt.go: fetch) -> Login item
+# expects: the entry's secret is the item's Password (README.md:   | secret | Password |; internal/source/passbolt/passbolt.go: fetch) -> Login item
+# expects: the entry's note is the item's Description, the encrypted one (README.md:   | note | Description (the encrypted one) |; internal/source/passbolt/passbolt.go: fetch) -> SSH key item
 # expects: a login is an item whose URI is the service's address, with its username and password (README.md:   So in Passbolt:; README.md:   **A login** is an item whose URI is the service's address, with its username and password.) -> Login item
 # expects: a front login is an item whose URI is the address in the module file's login, with the username and password that the sign-in takes (README.md:   **A front login** is an item whose URI is the address in the module file's `login`, with the username and password that the sign-in takes.) -> Front login item
 # expects: Jira Cloud is an item whose URI is the site's address, with the account's email as the username and an API token as the password (README.md:   **Jira Cloud** is an item whose URI is the site's address, such as `https://example.atlassian.net`, with the account's email as the username and an API token as the password.) -> Jira Cloud item

@@ -66,9 +66,9 @@ source, and stops with an error when one is renamed or changed:
 
 | constant | product | run |
 | --- | --- | --- |
-| `passbolt.go: refreshEvery` (fetch again) | 1 min | 3 s |
-| `passbolt.go: retryEvery` (retry before the first fetch worked) | 5 s | 1 s |
-| `passbolt.go: firstAnswerWait` (a lookup at boot waits for Passbolt) | 30 s | 6 s |
+| `source.go: refreshEvery` (fetch the source again) | 1 min | 3 s |
+| `source.go: retryEvery` (retry before the first fetch worked) | 5 s | 1 s |
+| `source.go: firstAnswerWait` (a lookup at boot waits for the source) | 30 s | 6 s |
 | `forward/jira.go: failedLoginPause` (no login after a failed one) | 1 min | 3 s |
 | `forward/jira.go: wrongLoginPause` (no login after a wrong password) | 1 h | 6 s |
 | `forward/jira.go: youngSession` | 10 s | 2 s |

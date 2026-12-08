@@ -13,6 +13,8 @@ awk '/commands := map\[string\]func/ { open = 1; next } open && /^\t}/ { open = 
     printf '%s\t%s\n' "$name" "$file"
   done
 
+sed -n 's/^\t"[a-z]*": *\(connect[A-Z][a-z]*\),$/\1/p' "$cli/connect.go" | sed "s|\$|\t$cli/connect.go|"
+
 sed -n 's/.*return \(addModule\|removeModule\|listModules\)(.*/\1/p' "$cli/module.go" | sed "s|\$|\t$cli/module.go|"
 
 grep -o '"[a-z]*": *[a-z]*\.[a-z]*' "$cli/jira.go" | sed 's/.*\.//' | grep -v -x attachment |
