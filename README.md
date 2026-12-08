@@ -558,9 +558,9 @@ Then delete the `[include]` lines for `/etc/foblet/gitconfig` from `/etc/gitconf
 
 ## Releases
 
-For the maintainer. The release workflow (`.github/workflows/release.yml`) is started by hand with
-a version such as `v0.1.0`. It builds foblet for Linux amd64 and arm64 from `main`, checks that the
-amd64 build says it is that version, writes the checksums of both to `SHA256SUMS`, signs that file
+For the maintainer. The release workflow (`.github/workflows/release.yml`) is started by hand. It
+works out the next version from the existing tags, builds foblet for Linux amd64 and arm64 from
+`main`, checks that the amd64 build says it is that version, writes the checksums of both to `SHA256SUMS`, signs that file
 with the release key into `SHA256SUMS.sig`, and publishes all four files as the GitHub release of
 that version. Publishing tags the commit it built with the version.
 
@@ -598,21 +598,28 @@ each machine.
 
 ### Make a release
 
-On GitHub, open **Actions**, click **release** on the left, click **Run workflow**, leave the
-branch at `main`, type the version, such as `v0.1.0`, and click **Run workflow**. Or, from a
-terminal:
+On GitHub, open **Actions**, click **release** on the left, and click **Run workflow**. Leave the
+branch at `main`, pick the bump, tick **Release candidate** if you want one, and click **Run
+workflow**. Or, from a terminal:
 
 ```sh
-gh workflow run release -f version=v0.1.0
+gh workflow run release -f bump=minor -f candidate=true
 ```
 
-When the run ends, the release has four files: `foblet-linux-amd64`, `foblet-linux-arm64`,
-`SHA256SUMS` and `SHA256SUMS.sig`, and the tag `v0.1.0` is on the commit it built. Run
-`git fetch --tags` to see the tag locally.
+The bump counts from the latest release that is not a candidate. With `v0.1.0` as that release:
 
-A version is `vX.Y.Z`, or `vX.Y.Z-rc.N` for a release candidate, with numbers written without
-leading zeros. The workflow refuses any other version, and a version that is already tagged. A
-candidate comes before its release: `v0.1.0-rc.2` is older than `v0.1.0`. Every version makes an
+| Bump  | Release candidate | Version                                               |
+|-------|-------------------|-------------------------------------------------------|
+| patch | no                | `v0.1.1`                                              |
+| minor | no                | `v0.2.0`, also after candidates of it                 |
+| minor | yes               | `v0.2.0-rc.1`, then `v0.2.0-rc.2` on the next run     |
+| major | no                | `v1.0.0`                                              |
+
+The step **Work out the version** prints the version. When the run ends, the release has four
+files: `foblet-linux-amd64`, `foblet-linux-arm64`, `SHA256SUMS` and `SHA256SUMS.sig`, and the
+version's tag is on the commit it built. Run `git fetch --tags` to see the tag locally.
+
+A candidate comes before its release: `v0.1.0-rc.2` is older than `v0.1.0`. Every version makes an
 ordinary release, so a candidate is what `sudo foblet update` and a first install take while it
 is the latest.
 
