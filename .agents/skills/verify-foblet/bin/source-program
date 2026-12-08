@@ -3,7 +3,7 @@
 # /usr/local/lib/foblet/sources/<name>, owned by root, mode 755. It prints the items set with "items", writes the lines
 # set with "stderr" on standard error, waits "hang" seconds, leaves a child that holds its standard output and error for
 # "linger" seconds, then exits with the status set with "exit". Each run also
-# writes on standard error: "args: <its arguments>", "user: <user> cwd: <folder> env: <names of its environment>" and
+# writes on standard error: "args: <its arguments>", "user: <user> groups: <its groups> cwd: <folder> env: <names of its environment>" and
 # "secret: <first 16 hex characters of the SHA-256 of standard input>".
 #   source-program install <name>                    install it, printing nothing and exiting 0
 #   source-program items <name> '<json>'             what it prints on standard output (any text)
@@ -28,7 +28,7 @@ case $command in
 dir=$dir
 secret=\$(cat | sha256sum | cut -c 1-16)
 echo "args: \$*" >&2
-echo "user: \$(id -un) cwd: \$(pwd) env: \$(tr '\\0' '\\n' < /proc/\$\$/environ | cut -d= -f1 | sort | tr '\\n' ' ')" >&2
+echo "user: \$(id -un) groups: \$(id -Gn) cwd: \$(pwd) env: \$(tr '\\0' '\\n' < /proc/\$\$/environ | cut -d= -f1 | sort | tr '\\n' ' ')" >&2
 echo "secret: \$secret" >&2
 cat "\$dir/stderr" >&2
 sleep "\$(cat "\$dir/hang")"

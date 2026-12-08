@@ -7,8 +7,9 @@
 # expects: a link to a program is followed, every link and folder on the way is checked, and the file checked is the one run (README.md:   `--program`: the program's full path. Only a program that root alone can change is accepted: root must own it, every folder above it and every symbolic link on the way to it, and nobody else may write to them. foblet checks this again before each run, and runs the file it checked.; internal/source/command/command.go: CheckProgram) -> Refuse programs others can change, Connect through a link
 # expects: the optional secret is saved in the store and given to the program on standard input at each run (README.md:   `--secret-file`: an optional secret, such as the password manager's token, saved in the store and given to the program on standard input at each run.; internal/source/command/command.go: Fetch) -> Connect, Calling convention
 # expects: foblet runs the program once to check it, and saves nothing when it fails (README.md:   foblet runs the program once to check it. If it fails, nothing is saved.; internal/cli/connect.go: connectSource) -> Failing program saves nothing, Connect
+# expects: after saving, connect fails when the service's own fetch with the new source fails, such as a program that needs to write outside the service's sandbox (README.md:   foblet runs the program once to check it. If it fails, nothing is saved. Then the service fetches with it, inside its sandbox: if that fails, `connect` says so and exits with an error, and the source stays saved.; internal/cli/connect.go: connectSource) -> Service cannot use it
 # expects: an interrupted connect stops the program it started (internal/cli/connect.go: connectSource) -> Failing program saves nothing
-# expects: foblet runs the program with the argument list, as the foblet user, in /, with only PATH in its environment, also when connect runs it as root (README.md:   foblet runs `<program> list` as the foblet user, in `/`, with only `PATH` in its environment and the saved secret on standard input. It runs inside the service's sandbox: the files are read-only except a private `/tmp`, and `/home` is hidden. It must finish within 30 seconds.; internal/source/command/command.go: Fetch, internal/source/command/command.go: serviceUser) -> Calling convention
+# expects: foblet runs the program with the argument list, as the foblet user with its groups, in /, with only PATH in its environment, also when connect runs it as root (README.md:   foblet runs `<program> list` as the foblet user, in `/`, with only `PATH` in its environment and the saved secret on standard input. It runs inside the service's sandbox: the files are read-only except a private `/tmp`, and `/home` is hidden. It must finish within 30 seconds.; internal/source/command/command.go: Fetch, internal/source/command/command.go: serviceUser) -> Calling convention
 # expects: a field foblet does not know fails the whole run (README.md:   `name`, `uris`, `username`, `secret` and `note` may each be left out. A field foblet does not know fails the whole run, so a misspelt field is not quietly an empty secret. An item with neither a name nor a URI is left out, and `foblet status` counts it.; internal/source/command/command.go: Fetch) -> Failing program saves nothing
 # expects: output that is not the items as JSON, has no items list, or goes on after it fails the run (README.md:   `items` must be there, even when it is empty, and nothing may follow the JSON. `name`, `uris`, `username`, `secret` and `note` may each be left out. A field foblet does not know fails the whole run, so a misspelt field is not quietly an empty secret.; internal/source/command/command.go: Fetch) -> Failing program saves nothing
 # expects: a program that exits with another status than 0 fails with the last line it wrote on standard error, or its exit status when it wrote none (internal/source/command/command.go: Fetch, internal/source/command/command.go: orStatus) -> Failing program saves nothing
@@ -47,6 +48,7 @@ box root sh -c "
   ln -sf /opt/verify-hop/$name /usr/local/lib/foblet/sources/$name-hop
   ln -sf $program /usr/local/bin/$name
   printf 'verify-command-secret\r\n' > /root/secret.txt
+  groupadd -f verify-source && usermod -aG verify-source foblet && systemctl restart foblet
 "
 box dev foblet status > "$EVIDENCE/status-before.txt"
 grep -q -x 'source     not connected' "$EVIDENCE/status-before.txt"
@@ -106,8 +108,8 @@ box dev foblet list > "$EVIDENCE/list.txt"
 grep -q -x "command   $h-key" "$EVIDENCE/list.txt"
 grep -q -x "command   $h-login  https://$h.example.com" "$EVIDENCE/list.txt"
 
-step "Calling convention" "Both the run by connect, as root, and the service's runs call the program with list, as the foblet user, in /, with only PATH and the saved secret on standard input; its stderr lines go to foblet's journal."
-want="user: foblet cwd: / env: PATH"
+step "Calling convention" "Both the run by connect, as root, and the service's runs call the program with list, as the foblet user with its groups, in /, with only PATH and the saved secret on standard input; its stderr lines go to foblet's journal."
+want="user: foblet groups: foblet verify-source cwd: / env: PATH"
 grep -q -F "command: args: list" "$EVIDENCE/connect-stderr.txt"
 grep -q "command: $want$" "$EVIDENCE/connect-stderr.txt"
 grep -q -F "command: secret: $(sha verify-command-secret)" "$EVIDENCE/connect-stderr.txt"
@@ -123,3 +125,14 @@ step "Ask on a terminal" "On a terminal, connect command with no flags asks for 
 printf '%s\n' "$program" | box root script -qefc "foblet connect command" /dev/null > "$EVIDENCE/connect-tty.txt"
 grep -q -F 'Full path of the source program: ' "$EVIDENCE/connect-tty.txt"
 grep -q -F "Connected to the source program at $program: it has 2 entries for this account." "$EVIDENCE/connect-tty.txt"
+
+step "Service cannot use it" "A program that works when connect runs it, but cannot write its cache inside the service's sandbox, is saved, and connect fails saying the service cannot use it."
+box root sh -c "mkdir -p /var/cache/verify-$name && chown foblet /var/cache/verify-$name && cat > $program-cache && chmod 755 $program-cache" << SCRIPT
+#!/bin/sh
+cat > /dev/null
+touch /var/cache/verify-$name/probe 2> /dev/null || { echo "verify cache is read-only" >&2; exit 1; }
+echo '{"items":[]}'
+SCRIPT
+expect_fail "the service cannot use it, though: the source program $program-cache failed: verify cache is read-only" connect "$program-cache"
+grep -q -x -F "Connected to the source program at $program-cache: it has 0 entries for this account." "$EVIDENCE/out.txt"
+box root cat /var/lib/foblet/source.json | jq -e --arg program "$program-cache" '.program == $program' > /dev/null

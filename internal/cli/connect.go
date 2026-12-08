@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/thanostourik/foblet/internal/config"
+	"github.com/thanostourik/foblet/internal/service"
 	"github.com/thanostourik/foblet/internal/source"
 	"github.com/thanostourik/foblet/internal/source/bitwarden"
 	"github.com/thanostourik/foblet/internal/source/command"
@@ -53,10 +55,11 @@ func connectSource(settings any) error {
 		return err
 	}
 	interrupted, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	ctx, cancel := context.WithTimeout(interrupted, time.Minute)
-	defer cancel()
-	if err := probe.Refresh(ctx); err != nil {
+	err = probe.Refresh(ctx)
+	cancel()
+	stop()
+	if err != nil {
 		return fmt.Errorf("nothing was saved: %w", err)
 	}
 	opened, err := store.Open(config.StoreDir)
@@ -68,7 +71,17 @@ func connectSource(settings any) error {
 	}
 	status := probe.Status()
 	fmt.Printf("Connected to %s at %s: it has %s for this account.\n", probe.Name, status.Where, entries(status.Entries))
-	return reloadService()
+	if err := reloadService(); err != nil {
+		return err
+	}
+	var now service.Status
+	if err := call(http.MethodGet, "/status", &now); err != nil {
+		return err
+	}
+	if now.Source != nil && now.Source.Error != "" {
+		return fmt.Errorf("the service cannot use it, though: %s", now.Source.Error)
+	}
+	return nil
 }
 
 func connectPassbolt(args []string) error {

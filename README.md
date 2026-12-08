@@ -234,7 +234,9 @@ entries. The program's calling convention is below, under
 - `--secret-file`: an optional secret, such as the password manager's token, saved in the store
   and given to the program on standard input at each run.
 
-foblet runs the program once to check it. If it fails, nothing is saved.
+foblet runs the program once to check it. If it fails, nothing is saved. Then the service fetches
+with it, inside its sandbox: if that fails, `connect` says so and exits with an error, and the
+source stays saved.
 
 ```sh
 sudo foblet connect command --program /usr/local/lib/foblet/sources/example --secret-file /root/example-token.txt

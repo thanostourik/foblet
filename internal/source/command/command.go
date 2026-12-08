@@ -149,7 +149,19 @@ func serviceUser() (*syscall.Credential, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: []uint32{}}, nil
+	names, err := found.GroupIds()
+	if err != nil {
+		return nil, err
+	}
+	groups := []uint32{}
+	for _, name := range names {
+		group, err := strconv.ParseUint(name, 10, 32)
+		if err != nil {
+			return nil, err
+		}
+		groups = append(groups, uint32(group))
+	}
+	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid), Groups: groups}, nil
 }
 
 func orStatus(line string, err error) string {
