@@ -152,8 +152,16 @@ func (s *Store) Remove(key string) (bool, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
-		removed = err == nil
-		return err
+		if err != nil {
+			return err
+		}
+		removed = true
+		folder, err := s.root.Open(entriesDir)
+		if err != nil {
+			return err
+		}
+		defer folder.Close()
+		return folder.Sync()
 	})
 	return removed, err
 }
