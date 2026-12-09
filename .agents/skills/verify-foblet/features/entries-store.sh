@@ -12,6 +12,7 @@
 # expects: list never prints a username, a secret or a note (README.md:   Prints the address or name of every entry, and where it is. Never a username, a secret or a note.) -> List entries
 # expects: list shows the store's entries sorted, read from the store's files (internal/cli/entries.go: list, internal/store/store.go: Keys, internal/store/store.go: read, internal/store/store.go: Open) -> List entries, Remove entry
 # expects: list ignores files in the entries folder that do not end in .json (internal/store/store.go: Keys) -> List entries
+# expects: list and status skip an entry file that is gone by the time it is read, as when foblet rm runs during the call (internal/store/store.go: Keys) -> Entry gone while listed
 # expects: each entry is one file named by the hash of its normalized key (internal/store/store.go: entryFile) -> Store files
 # expects: an entry file is written through a temporary file that is gone afterwards, mode 600, owned by the store folder's owner (internal/store/store.go: write) -> Store files
 # expects: set on a terminal asks for the username and the secret (internal/cli/entries.go: set) -> Prompt for set
@@ -103,6 +104,15 @@ if box root foblet rm "$address" > "$EVIDENCE/rm-again.txt" 2>&1; then exit 1; f
 grep -q "the store has no entry \"$address\"" "$EVIDENCE/rm-again.txt"
 if box root foblet rm > "$EVIDENCE/rm-usage.txt" 2>&1; then exit 1; fi
 grep -q 'usage: sudo foblet rm <address or name>' "$EVIDENCE/rm-usage.txt"
+
+step "Entry gone while listed" "An entry file that is listed but gone when read, as when foblet rm runs during the call, stands in as a link to a missing file: foblet list prints no empty name and foblet status does not count it."
+box root ln -s verify-entries-store-missing-target "$entries/verify-entries-store-gone.json"
+box dev foblet list | tee "$EVIDENCE/list-gone.txt"
+box dev foblet status | tee "$EVIDENCE/status-gone.txt"
+box root rm "$entries/verify-entries-store-gone.json"
+test "$(wc -l < "$EVIDENCE/list-gone.txt")" -eq 1
+grep -q -x "store     $name" "$EVIDENCE/list-gone.txt"
+grep -q -x 'store  *1 entry' "$EVIDENCE/status-gone.txt"
 
 step "Prompt for set" "On a terminal foblet set asks for the username and the secret, and the secret is not shown; with --username it asks only for the secret."
 box-tty 'Username (optional): =verify-entries-store-ptyuser' 'Secret: =verify-entries-store-ptysecret' -- foblet set verify-entries-store-pty > "$EVIDENCE/prompt.txt"
