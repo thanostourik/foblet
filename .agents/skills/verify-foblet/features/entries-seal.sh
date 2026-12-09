@@ -10,6 +10,7 @@
 # expects: POST /unlock on the control socket answers only root: the configured user gets 403, even with the right password (internal/service/service.go: POST /unlock, internal/service/service.go: allow) -> Wrong password
 # expects: seal, unlock and unseal refuse a user who is not root, and seal refuses an empty password and two different ones (internal/cli/seal.go: storePassword) -> Refuse password input
 # expects: seal again asks for the password and seals any file left open (README.md:   Running `seal` again asks for the password and seals any file a run that stopped half way left open. To change the password, `unseal`, then `seal` again. If you forget the password, the entries are lost: remove `/var/lib/foblet`, run `sudo foblet install` and `sudo systemctl restart foblet` to start with an empty store.; internal/store/seal.go: rewrite) -> Seal again
+# expects: seal of a store the service has unlocked keeps it unlocked and says to unlock only after each boot (internal/cli/seal.go: seal) -> Seal again
 # expects: seal removes the temporary files an interrupted write left, which may hold a secret in plain text (internal/store/seal.go: removeUnfinished) -> Seal again
 # expects: unseal writes every file decrypted again and the service works after a start with nobody typing (README.md: ## `sudo foblet unseal [--password-file <file>]`; internal/store/seal.go: Unseal, internal/cli/seal.go: unseal) -> Unseal
 # expects: unlock of a store that is not sealed says so (internal/store/seal.go: Unlock) -> Unseal
@@ -126,7 +127,8 @@ password verify-entries-seal-wrong
 if box root foblet seal --password-file /root/password.txt > "$EVIDENCE/seal-again-wrong.txt" 2>&1; then exit 1; fi
 grep -q 'wrong password' "$EVIDENCE/seal-again-wrong.txt"
 password verify-entries-seal-password
-box root foblet seal --password-file /root/password.txt > /dev/null
+box root foblet seal --password-file /root/password.txt | tee "$EVIDENCE/seal-again.txt"
+grep -q -x 'The store is sealed. Run "sudo foblet unlock" after each boot.' "$EVIDENCE/seal-again.txt"
 box root cat "$store/entries/$plain_hash.json" | jq -e 'keys == ["sealed"]' > /dev/null
 box root test ! -e "$store/entries/$plain_hash.json.new-0123456789abcdef"
 on_disk > "$EVIDENCE/sealed-again-files.txt"

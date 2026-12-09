@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path"
 	"strings"
@@ -165,7 +166,10 @@ func (s *Store) seal(password string) error {
 		}
 		s.unlocked.Store(private)
 	}
-	return s.rewrite(format.Password.PublicKey)
+	if err := s.rewrite(format.Password.PublicKey); err != nil {
+		return fmt.Errorf(`the store is only partly sealed, run "sudo foblet seal" again: %w`, err)
+	}
+	return nil
 }
 
 func (s *Store) Unseal(password string) error {
@@ -174,7 +178,7 @@ func (s *Store) Unseal(password string) error {
 			return err
 		}
 		if err := s.rewrite(nil); err != nil {
-			return err
+			return fmt.Errorf(`the store is only partly unsealed, run "sudo foblet unseal" again: %w`, err)
 		}
 		return s.writeFormat(Format{Version: 1, Sealing: sealingNone})
 	})

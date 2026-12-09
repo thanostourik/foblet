@@ -224,7 +224,8 @@ sudo foblet connect bitwarden --url https://vault.example.com --client-id user.0
 ```
 
 The API key and master password are saved in the store, so the service can log in after a
-reboot. Each machine shows as a device named `foblet` in the account's devices.
+reboot. Each machine shows as a device named `foblet` in the account's devices. On a machine with a
+sealed store, each `connect` adds a new one, because the command cannot read the device it saved.
 
 ### `sudo foblet connect command [--program <path>] [--secret-file <file>]`
 

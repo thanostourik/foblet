@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/thanostourik/foblet/internal/config"
+	"github.com/thanostourik/foblet/internal/service"
 	"github.com/thanostourik/foblet/internal/store"
 )
 
@@ -25,7 +26,15 @@ func seal(args []string) error {
 	if err := reloadService(); err != nil {
 		return fmt.Errorf("the store is sealed, but the service could not reload: %w", err)
 	}
-	fmt.Println(`The store is sealed. Run "sudo foblet unlock" now and after each boot.`)
+	var now service.Status
+	if err := call(http.MethodGet, "/status", nil, &now); err != nil {
+		return err
+	}
+	if now.Locked {
+		fmt.Println(`The store is sealed. Run "sudo foblet unlock" now and after each boot.`)
+	} else {
+		fmt.Println(`The store is sealed. Run "sudo foblet unlock" after each boot.`)
+	}
 	return nil
 }
 
