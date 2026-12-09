@@ -35,7 +35,7 @@ func unlock(args []string) error {
 		return err
 	}
 	var unlocked struct{}
-	if err := call(http.MethodPost, "/unlock", struct{ Password string }{password}, &unlocked); err != nil {
+	if err := call(http.MethodPost, "/unlock", struct{ Password []byte }{[]byte(password)}, &unlocked); err != nil {
 		return err
 	}
 	fmt.Println("Unlocked: foblet uses the sealed store until the service stops.")

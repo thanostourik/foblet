@@ -131,6 +131,10 @@ func (s *Store) Unlock(password string) error {
 // Seal writes the format first and Unseal writes it last: a sealed store reads plain files too, so
 // a store left half way by either works, and running the same command again finishes it.
 func (s *Store) Seal(password string) error {
+	return s.exclusive(func() error { return s.seal(password) })
+}
+
+func (s *Store) seal(password string) error {
 	format, err := s.format()
 	if err != nil {
 		return err
@@ -158,13 +162,15 @@ func (s *Store) Seal(password string) error {
 }
 
 func (s *Store) Unseal(password string) error {
-	if err := s.Unlock(password); err != nil {
-		return err
-	}
-	if err := s.rewrite(nil); err != nil {
-		return err
-	}
-	return s.writeFormat(Format{Version: 1, Sealing: sealingNone})
+	return s.exclusive(func() error {
+		if err := s.Unlock(password); err != nil {
+			return err
+		}
+		if err := s.rewrite(nil); err != nil {
+			return err
+		}
+		return s.writeFormat(Format{Version: 1, Sealing: sealingNone})
+	})
 }
 
 func (s *Store) rewrite(public []byte) error {
@@ -179,8 +185,12 @@ func (s *Store) rewrite(public []byte) error {
 	}
 	for _, name := range names {
 		var plain json.RawMessage
-		if _, err := s.read(name, &plain); err != nil {
+		found, err := s.read(name, &plain)
+		if err != nil {
 			return err
+		}
+		if !found {
+			continue
 		}
 		data := []byte(plain)
 		if public != nil {

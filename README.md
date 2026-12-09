@@ -271,7 +271,13 @@ is made from the password with Argon2id. Each file is sealed to the public key w
 
 Running `seal` again asks for the password and seals any file a run that stopped half way left
 open. To change the password, `unseal`, then `seal` again. If you forget the password, the entries
-are lost: remove `/var/lib/foblet` and run `sudo foblet install` to start with an empty store.
+are lost: remove `/var/lib/foblet`, run `sudo foblet install` and `sudo systemctl restart foblet` to
+start with an empty store.
+
+The service is never swapped out, so the key it holds once unlocked stays off the disk. Hibernation
+still writes memory to disk, unless the disk or its swap is encrypted. Sealing does not wipe what
+the store held before: the disk may still hold the old files in its free space, so change the
+credentials you saved before you sealed, or seal a fresh machine.
 
 ### `sudo foblet unlock [--password-file <file>]`
 

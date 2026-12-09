@@ -85,6 +85,9 @@ func connectSource(settings any) error {
 		return err
 	}
 	switch {
+	case now.Locked:
+		fmt.Println(`foblet is locked: the service fetches from it after "sudo foblet unlock".`)
+		return nil
 	case now.Source == nil || now.Source.Error == "":
 		return nil
 	case now.Source.Tried.Before(reloaded):

@@ -120,7 +120,11 @@ func (s *Store) Sealed() (bool, error) {
 	return format.Sealing == sealingPassword, err
 }
 
-func (s *Store) opener(format Format) (*ecdh.PrivateKey, error) {
+func (s *Store) opener() (*ecdh.PrivateKey, error) {
+	format, err := s.format()
+	if err != nil {
+		return nil, err
+	}
 	if format.Sealing != sealingPassword {
 		return nil, nil
 	}
@@ -138,18 +142,38 @@ func (s *Store) Get(key string) (entry.Entry, bool, error) {
 }
 
 func (s *Store) Set(key string, value entry.Entry) error {
-	return s.write(entryFile(key), record{Key: key, Entry: value})
+	return s.exclusive(func() error { return s.write(entryFile(key), record{Key: key, Entry: value}) })
 }
 
 func (s *Store) Remove(key string) (bool, error) {
-	err := s.root.Remove(entryFile(key))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+	removed := false
+	err := s.exclusive(func() error {
+		err := s.root.Remove(entryFile(key))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		removed = err == nil
+		return err
+	})
+	return removed, err
+}
+
+func (s *Store) exclusive(change func() error) error {
+	folder, err := s.root.Open(".")
+	if err != nil {
+		return err
 	}
-	return err == nil, err
+	defer folder.Close()
+	if err := syscall.Flock(int(folder.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	return change()
 }
 
 func (s *Store) Keys() ([]string, error) {
+	if _, err := s.opener(); err != nil {
+		return nil, err
+	}
 	names, err := s.entryFiles()
 	if err != nil {
 		return nil, err
@@ -195,7 +219,7 @@ func (s *Store) Source() ([]byte, error) {
 }
 
 func (s *Store) SetSource(saved []byte) error {
-	return s.write(sourceFile, json.RawMessage(saved))
+	return s.exclusive(func() error { return s.write(sourceFile, json.RawMessage(saved)) })
 }
 
 func entryFile(key string) string {
@@ -204,11 +228,7 @@ func entryFile(key string) string {
 }
 
 func (s *Store) read(name string, into any) (bool, error) {
-	format, err := s.format()
-	if err != nil {
-		return false, err
-	}
-	private, err := s.opener(format)
+	private, err := s.opener()
 	if err != nil {
 		return false, err
 	}
@@ -269,8 +289,19 @@ func (s *Store) writeFile(name string, data []byte) error {
 	if err := file.Chown(int(owner.Uid), int(owner.Gid)); err != nil {
 		return err
 	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return s.root.Rename(temporary, name)
+	if err := s.root.Rename(temporary, name); err != nil {
+		return err
+	}
+	parent, err := s.root.Open(path.Dir(name))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return parent.Sync()
 }

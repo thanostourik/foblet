@@ -12,6 +12,9 @@
 # expects: seal again asks for the password and seals any file left open (README.md:   Running `seal` again asks for the password and seals any file a run that stopped half way left; internal/store/seal.go: rewrite) -> Seal again
 # expects: unseal writes every file decrypted again and the service works after a start with nobody typing (README.md: ## `sudo foblet unseal [--password-file <file>]`; internal/store/seal.go: Unseal, internal/cli/seal.go: unseal) -> Unseal
 # expects: unlock of a store that is not sealed says so (internal/store/seal.go: Unlock) -> Unseal
+# expects: a locked store with no entry of its own is still reported as locked (internal/store/store.go: Keys) -> Locked with no entries
+# expects: connect while locked saves the source and says the service fetches from it after unlock (internal/cli/connect.go: connectSource) -> Locked with no entries
+# expects: unlock answers once the source has made its first fetch, so its items are listed right after (internal/service/service.go: waitForSource, internal/service/service.go: POST /unlock) -> Locked with no entries
 
 email=verify-entries-seal-$(date +%s)@example.com
 h=verify-entries-seal
@@ -139,3 +142,18 @@ grep -q -x 'store      4 entries' "$EVIDENCE/status-unsealed.txt"
 works
 if box root foblet unlock --password-file /root/password.txt > "$EVIDENCE/unlock-unsealed.txt" 2>&1; then exit 1; fi
 grep -q 'the store is not sealed' "$EVIDENCE/unlock-unsealed.txt"
+
+step "Locked with no entries" "A sealed store with only a source and no entry of its own still reports locked after a restart; connect while locked says the source is used after unlock, and unlock answers once the source has fetched, so list shows its item at once."
+password verify-entries-seal-password
+box root foblet seal --password-file /root/password.txt > /dev/null
+box root foblet unlock --password-file /root/password.txt > /dev/null
+for key in "https://$h-a.example.com" "https://$h-b.example.com" "https://$h-c.example.com" verify-entries-seal-left; do box root foblet rm "$key" > /dev/null; done
+box root systemctl restart foblet
+if box dev foblet status > "$EVIDENCE/status-locked-empty.txt" 2>&1; then echo "status passed while locked"; exit 1; fi
+grep -q -x 'store      PROBLEM: the store is sealed and foblet is locked: run "sudo foblet unlock"' "$EVIDENCE/status-locked-empty.txt"
+pb-connect "$email" | tee "$EVIDENCE/connect-locked.txt"
+grep -q -x 'foblet is locked: the service fetches from it after "sudo foblet unlock".' "$EVIDENCE/connect-locked.txt"
+box root sh -c 'cat /var/lib/foblet/source.json' | jq -e 'keys == ["sealed"]' > /dev/null
+box root foblet unlock --password-file /root/password.txt > /dev/null
+box dev foblet list | tee "$EVIDENCE/list-after-unlock.txt"
+grep -q '^passbolt  verify-entries-seal-pb  https://verify-entries-seal-pb.example.com$' "$EVIDENCE/list-after-unlock.txt"

@@ -307,26 +307,22 @@ func (s *service) control() *http.Server {
 		if err := s.reload(); err != nil {
 			return nil, err
 		}
-		if connected := s.current().source; connected != nil {
-			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-			defer cancel()
-			if connected.Attempted() {
-				connected.Refresh(ctx)
-			} else {
-				connected.WaitFirstAttempt(ctx, 20*time.Second)
-			}
-		}
+		s.waitForSource(r.Context())
 		return struct{}{}, nil
 	}))
 	mux.HandleFunc("POST /unlock", s.allow(true, func(r *http.Request) (any, error) {
-		var given struct{ Password string }
+		var given struct{ Password []byte }
 		if err := json.NewDecoder(r.Body).Decode(&given); err != nil {
 			return nil, err
 		}
-		if err := s.store.Unlock(given.Password); err != nil {
+		if err := s.store.Unlock(string(given.Password)); err != nil {
 			return nil, err
 		}
-		return struct{}{}, s.reload()
+		if err := s.reload(); err != nil {
+			return nil, err
+		}
+		s.waitForSource(r.Context())
+		return struct{}{}, nil
 	}))
 	return &http.Server{
 		Handler:           mux,
@@ -339,6 +335,20 @@ func (s *service) control() *http.Server {
 			}
 			return context.WithValue(ctx, callerKey{}, uid)
 		},
+	}
+}
+
+func (s *service) waitForSource(ctx context.Context) {
+	connected := s.current().source
+	if connected == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if connected.Attempted() {
+		connected.Refresh(ctx)
+	} else {
+		connected.WaitFirstAttempt(ctx, 20*time.Second)
 	}
 }
 
