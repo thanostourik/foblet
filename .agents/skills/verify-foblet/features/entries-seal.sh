@@ -7,6 +7,7 @@
 # expects: set still works while locked, and what it saves is sealed (README.md:   `sudo foblet unlock`, and `foblet status` says so. `set`, `rm` and `connect` still work, and what; internal/store/store.go: write) -> Set while locked
 # expects: unlock gives the service the password, and everything works until it stops, the source included (README.md: ## `sudo foblet unlock [--password-file <file>]`; internal/store/seal.go: Unlock, internal/store/seal.go: openFile, internal/cli/seal.go: unlock) -> Unlock, Locked after restart
 # expects: a wrong password is refused and changes nothing (README.md:   until it stops, so everything works again until the next boot. A wrong password is refused and) -> Wrong password
+# expects: POST /unlock on the control socket answers only root: the configured user gets 403, even with the right password (internal/service/service.go: POST /unlock, internal/service/service.go: allow) -> Wrong password
 # expects: seal, unlock and unseal refuse a user who is not root, and seal refuses an empty password and two different ones (internal/cli/seal.go: storePassword) -> Refuse password input
 # expects: seal again asks for the password and seals any file left open (README.md:   Running `seal` again asks for the password and seals any file a run that stopped half way left; internal/store/seal.go: rewrite) -> Seal again
 # expects: unseal writes every file decrypted again and the service works after a start with nobody typing (README.md: ## `sudo foblet unseal [--password-file <file>]`; internal/store/seal.go: Unseal, internal/cli/seal.go: unseal) -> Unseal
@@ -85,7 +86,9 @@ printf 'verify-entries-seal-secret-c\n' | box root foblet set "https://$h-c.exam
 hash=$(printf '%s' "https://$h-c.example.com" | sha256sum | cut -d' ' -f1)
 box root cat "$store/entries/$hash.json" | jq -e 'keys == ["sealed"]' > /dev/null
 
-step "Wrong password" "foblet unlock with a wrong password is refused, and the service stays locked."
+step "Wrong password" "foblet unlock with a wrong password is refused, POST /unlock from the configured user is refused with 403 even with the right password, and the service stays locked."
+box dev curl -sS -w '\n%{http_code}' --unix-socket /run/foblet/control.sock -X POST -d '{"Password":"verify-entries-seal-password"}' http://foblet/unlock > "$EVIDENCE/unlock-dev.txt"
+test "$(tail -n 1 "$EVIDENCE/unlock-dev.txt")" = 403
 password verify-entries-seal-wrong
 if box root foblet unlock --password-file /root/password.txt > "$EVIDENCE/unlock-wrong.txt" 2>&1; then exit 1; fi
 grep -q 'wrong password' "$EVIDENCE/unlock-wrong.txt"
