@@ -181,10 +181,13 @@ func (s *Store) Keys() ([]string, error) {
 	var keys []string
 	for _, name := range names {
 		var found record
-		if _, err := s.read(name, &found); err != nil {
+		ok, err := s.read(name, &found)
+		if err != nil {
 			return nil, err
 		}
-		keys = append(keys, found.Key)
+		if ok {
+			keys = append(keys, found.Key)
+		}
 	}
 	sort.Strings(keys)
 	return keys, nil
