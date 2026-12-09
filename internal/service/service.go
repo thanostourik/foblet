@@ -330,7 +330,11 @@ func (s *service) allow(rootOnly bool, answer func(*http.Request) (any, error)) 
 	return func(w http.ResponseWriter, r *http.Request) {
 		uid, _ := r.Context().Value(callerKey{}).(int)
 		user := s.current().config
-		if uid != 0 && (rootOnly || uid != user.UID) {
+		if uid != 0 && rootOnly {
+			http.Error(w, "only root may ask foblet to do this", http.StatusForbidden)
+			return
+		}
+		if uid != 0 && uid != user.UID {
 			http.Error(w, fmt.Sprintf("only root and the user %q may ask foblet about its entries", user.User), http.StatusForbidden)
 			return
 		}

@@ -37,10 +37,10 @@ for sock in ssh control api; do
   test "$(box root stat -c %a "/run/foblet/$sock.sock")" = 666
 done
 
-step "Refuse callers" "A reload by the configured user and a status by another user are both refused with 403, and root's reload and the user's status work."
+step "Refuse callers" "A reload by the configured user and a status by another user are both refused with 403 (the reload with a root-only message), and root's reload and the user's status work."
 ctl reload-dev.txt dev -X POST http://foblet/reload
 test "$(code reload-dev.txt)" = 403
-grep -q 'only root and the user "dev" may ask foblet about its entries' "$EVIDENCE/reload-dev.txt"
+grep -q -x 'only root may ask foblet to do this' "$EVIDENCE/reload-dev.txt"
 ctl status-other.txt other http://foblet/status
 test "$(code status-other.txt)" = 403
 grep -q 'only root and the user "dev" may ask foblet about its entries' "$EVIDENCE/status-other.txt"
