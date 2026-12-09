@@ -239,10 +239,10 @@ func (s *Store) read(name string, into any) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if private != nil {
-		if data, err = openFile(private, name, data); err != nil {
-			return false, fmt.Errorf("%s in the store: %w", name, err)
-		}
+	if data, err = openFile(private, name, data); errors.Is(err, ErrLocked) {
+		return false, err
+	} else if err != nil {
+		return false, fmt.Errorf("%s in the store: %w", name, err)
 	}
 	if err := json.Unmarshal(data, into); err != nil {
 		return false, fmt.Errorf("%s in the store: %w", name, err)

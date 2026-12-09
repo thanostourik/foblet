@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"path"
+	"strings"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -96,7 +98,9 @@ func sealFile(public []byte, name string, plain []byte) ([]byte, error) {
 	return json.Marshal(sealedFile{Sealed: sealed})
 }
 
-// openFile passes a plain file through: a seal or unseal that stopped half way leaves some
+// openFile passes a plain file through: a seal or unseal that stopped half way leaves some. A
+// sealed file with no key is locked even when the format said the store was not sealed: seal may
+// have written both since.
 func openFile(private *ecdh.PrivateKey, name string, data []byte) ([]byte, error) {
 	var file sealedFile
 	if err := json.Unmarshal(data, &file); err != nil {
@@ -104,6 +108,9 @@ func openFile(private *ecdh.PrivateKey, name string, data []byte) ([]byte, error
 	}
 	if file.Sealed == nil {
 		return data, nil
+	}
+	if private == nil {
+		return nil, ErrLocked
 	}
 	key, err := hpke.NewDHKEMPrivateKey(private)
 	if err != nil {
@@ -174,6 +181,9 @@ func (s *Store) Unseal(password string) error {
 }
 
 func (s *Store) rewrite(public []byte) error {
+	if err := s.removeUnfinished(); err != nil {
+		return err
+	}
 	names, err := s.entryFiles()
 	if err != nil {
 		return err
@@ -200,6 +210,28 @@ func (s *Store) rewrite(public []byte) error {
 		}
 		if err := s.writeFile(name, data); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) removeUnfinished() error {
+	for _, folder := range []string{".", entriesDir} {
+		opened, err := s.root.Open(folder)
+		if err != nil {
+			return err
+		}
+		files, err := opened.ReadDir(-1)
+		opened.Close()
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			if strings.Contains(file.Name(), ".new-") {
+				if err := s.root.Remove(path.Join(folder, file.Name())); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil

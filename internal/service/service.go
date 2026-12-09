@@ -319,7 +319,7 @@ func (s *service) control() *http.Server {
 			return nil, err
 		}
 		if err := s.reload(); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("the store is unlocked, but the service could not reload: %w", err)
 		}
 		s.waitForSource(r.Context())
 		return struct{}{}, nil

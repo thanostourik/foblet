@@ -1,15 +1,16 @@
 # Seal the store with a password, unlock the service after each start, and unseal it again.
-# touches: internal/store/seal.go internal/store/store.go internal/cli/seal.go internal/cli/status.go internal/service/service.go internal/cli/cli.go
+# touches: internal/store/seal.go internal/store/store.go internal/cli/seal.go internal/cli/status.go internal/service/service.go internal/cli/cli.go internal/cli/connect.go
 # covers: foblet seal, foblet unlock, foblet unseal, foblet status, foblet set, control POST /unlock
 # expects: seal encrypts every entry and the source's settings on disk (README.md: ## `sudo foblet seal [--password-file <file>]`; internal/store/seal.go: Seal, internal/store/seal.go: sealFile, internal/store/seal.go: newPasswordSeal, internal/cli/seal.go: seal) -> Seal
-# expects: the service starts locked after seal and after each restart, and nothing that needs an entry works (README.md:   From then on, the service starts locked: after a boot, a restart and `sudo foblet update`.; internal/store/store.go: opener, internal/service/service.go: reload) -> Locked after seal, Locked after restart
+# expects: the service starts locked after seal and after each restart, and nothing that needs an entry works (README.md:   From then on, the service starts locked: after a boot, a restart and `sudo foblet update`. While it is locked, nothing that needs an entry works: `ssh`, git, Jira and the source all wait for `sudo foblet unlock`, and `foblet status` says so. `set`, `rm` and `connect` still work, and what they save is sealed too.; internal/store/store.go: opener, internal/service/service.go: reload) -> Locked after seal, Locked after restart
 # expects: status says the store is locked and the source unknown, and exits with 1 (README.md:   With a sealed store, the store line ends in `, sealed`. While the service is locked it says:; internal/cli/status.go: status) -> Locked after seal
-# expects: set still works while locked, and what it saves is sealed (README.md:   `sudo foblet unlock`, and `foblet status` says so. `set`, `rm` and `connect` still work, and what; internal/store/store.go: write) -> Set while locked
+# expects: set still works while locked, and what it saves is sealed (README.md:   From then on, the service starts locked: after a boot, a restart and `sudo foblet update`. While it is locked, nothing that needs an entry works: `ssh`, git, Jira and the source all wait for `sudo foblet unlock`, and `foblet status` says so. `set`, `rm` and `connect` still work, and what they save is sealed too.; internal/store/store.go: write) -> Set while locked
 # expects: unlock gives the service the password, and everything works until it stops, the source included (README.md: ## `sudo foblet unlock [--password-file <file>]`; internal/store/seal.go: Unlock, internal/store/seal.go: openFile, internal/cli/seal.go: unlock) -> Unlock, Locked after restart
-# expects: a wrong password is refused and changes nothing (README.md:   until it stops, so everything works again until the next boot. A wrong password is refused and) -> Wrong password
+# expects: a wrong password is refused and changes nothing (README.md:   Gives the service the password of the sealed store. The service keeps the store's key in memory until it stops, so everything works again until the next boot. A wrong password is refused and changes nothing.) -> Wrong password
 # expects: POST /unlock on the control socket answers only root: the configured user gets 403, even with the right password (internal/service/service.go: POST /unlock, internal/service/service.go: allow) -> Wrong password
 # expects: seal, unlock and unseal refuse a user who is not root, and seal refuses an empty password and two different ones (internal/cli/seal.go: storePassword) -> Refuse password input
-# expects: seal again asks for the password and seals any file left open (README.md:   Running `seal` again asks for the password and seals any file a run that stopped half way left; internal/store/seal.go: rewrite) -> Seal again
+# expects: seal again asks for the password and seals any file left open (README.md:   Running `seal` again asks for the password and seals any file a run that stopped half way left open. To change the password, `unseal`, then `seal` again. If you forget the password, the entries are lost: remove `/var/lib/foblet`, run `sudo foblet install` and `sudo systemctl restart foblet` to start with an empty store.; internal/store/seal.go: rewrite) -> Seal again
+# expects: seal removes the temporary files an interrupted write left, which may hold a secret in plain text (internal/store/seal.go: removeUnfinished) -> Seal again
 # expects: unseal writes every file decrypted again and the service works after a start with nobody typing (README.md: ## `sudo foblet unseal [--password-file <file>]`; internal/store/seal.go: Unseal, internal/cli/seal.go: unseal) -> Unseal
 # expects: unlock of a store that is not sealed says so (internal/store/seal.go: Unlock) -> Unseal
 # expects: a locked store with no entry of its own is still reported as locked (internal/store/store.go: Keys) -> Locked with no entries
@@ -116,9 +117,10 @@ grep -q 'Unlocked' "$EVIDENCE/unlock-tty.txt"
 if grep -q verify-entries-seal-password "$EVIDENCE/unlock-tty.txt"; then echo "the password was shown"; exit 1; fi
 works
 
-step "Seal again" "A plain entry file left in the sealed store is read, and foblet seal again with a wrong password is refused; with the right one it seals that file and the service stays unlocked."
+step "Seal again" "A plain entry file and a temporary file left in the sealed store: the entry is read, and foblet seal again with a wrong password is refused; with the right one it seals the entry, removes the temporary file, and the service stays unlocked."
 plain_hash=$(printf '%s' verify-entries-seal-left | sha256sum | cut -d' ' -f1)
 box root sh -c "printf '%s' '{\"key\":\"verify-entries-seal-left\",\"secret\":\"verify-entries-seal-secret-left\"}' > $store/entries/$plain_hash.json && chown foblet:foblet $store/entries/$plain_hash.json"
+box root sh -c "printf '%s' '{\"secret\":\"verify-entries-seal-secret-unfinished\"}' > $store/entries/$plain_hash.json.new-0123456789abcdef"
 box dev foblet status | grep -q -x 'store      4 entries, sealed'
 password verify-entries-seal-wrong
 if box root foblet seal --password-file /root/password.txt > "$EVIDENCE/seal-again-wrong.txt" 2>&1; then exit 1; fi
@@ -126,6 +128,7 @@ grep -q 'wrong password' "$EVIDENCE/seal-again-wrong.txt"
 password verify-entries-seal-password
 box root foblet seal --password-file /root/password.txt > /dev/null
 box root cat "$store/entries/$plain_hash.json" | jq -e 'keys == ["sealed"]' > /dev/null
+box root test ! -e "$store/entries/$plain_hash.json.new-0123456789abcdef"
 on_disk > "$EVIDENCE/sealed-again-files.txt"
 test ! -s "$EVIDENCE/sealed-again-files.txt"
 box dev foblet status | grep -q -x 'store      4 entries, sealed'

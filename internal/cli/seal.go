@@ -23,7 +23,7 @@ func seal(args []string) error {
 		return err
 	}
 	if err := reloadService(); err != nil {
-		return err
+		return fmt.Errorf("the store is sealed, but the service could not reload: %w", err)
 	}
 	fmt.Println(`The store is sealed. Run "sudo foblet unlock" now and after each boot.`)
 	return nil
@@ -55,7 +55,7 @@ func unseal(args []string) error {
 		return err
 	}
 	if err := reloadService(); err != nil {
-		return err
+		return fmt.Errorf("the store is no longer sealed, but the service could not reload: %w", err)
 	}
 	fmt.Println("The store is no longer sealed: foblet works after a boot with nobody typing.")
 	return nil
