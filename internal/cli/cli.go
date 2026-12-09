@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,12 @@ const usage = `foblet lets programs use credentials without being able to read t
                                         fetch entries from a Bitwarden or Vaultwarden account
   sudo foblet connect command [--program <path>] [--secret-file <file>]
                                         fetch entries from a program of your own that prints them
+  sudo foblet seal [--password-file <file>]
+                                        seal the store with a password, typed after each boot
+  sudo foblet unlock [--password-file <file>]
+                                        give the service the password of the sealed store
+  sudo foblet unseal [--password-file <file>]
+                                        turn a sealed store back into one that needs no password
   sudo foblet apply                     read /etc/foblet/foblet.toml and wire ssh, git and the service
   sudo foblet module add <file>         install a custom module file, such as a front login
   sudo foblet module rm <name>          remove a custom module
@@ -57,6 +64,9 @@ func Main(args []string) int {
 		"set":     set,
 		"rm":      remove,
 		"connect": connect,
+		"seal":    seal,
+		"unlock":  unlock,
+		"unseal":  unseal,
 		"apply":   apply,
 		"module":  modules,
 		"jira":    jiraCommand,
@@ -131,8 +141,16 @@ func controlClient() *http.Client {
 	}}
 }
 
-func call(method, path string, into any) error {
-	request, err := http.NewRequest(method, "http://foblet"+path, nil)
+func call(method, path string, body, into any) error {
+	var sent io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		sent = bytes.NewReader(data)
+	}
+	request, err := http.NewRequest(method, "http://foblet"+path, sent)
 	if err != nil {
 		return err
 	}

@@ -14,7 +14,7 @@ import (
 
 func status(args []string) error {
 	var now service.Status
-	err := call(http.MethodGet, "/status", &now)
+	err := call(http.MethodGet, "/status", nil, &now)
 	if errors.Is(err, errNotRunning) {
 		if _, configErr := config.Load(); configErr != nil {
 			return fmt.Errorf("%w\n        and the config file has an error: %v", err, configErr)
@@ -33,12 +33,17 @@ func status(args []string) error {
 	}
 
 	fmt.Printf("user       %s\n", now.User)
-	if now.StoreError != "" {
+	switch {
+	case now.StoreError != "":
 		fmt.Printf("store      %s\n", problem(now.StoreError))
-	} else {
+	case now.Sealed:
+		fmt.Printf("store      %s, sealed\n", entries(now.Store))
+	default:
 		fmt.Printf("store      %s\n", entries(now.Store))
 	}
 	switch connected := now.Source; {
+	case now.Locked:
+		fmt.Println("source     unknown while foblet is locked")
 	case connected == nil:
 		fmt.Println("source     not connected")
 	case connected.Refreshed.IsZero():

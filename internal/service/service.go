@@ -31,6 +31,8 @@ type Status struct {
 	User       string
 	Store      int
 	StoreError string
+	Sealed     bool
+	Locked     bool
 	Source     *source.Status
 	Keys       []signer.KeyStatus
 	Modules    []ModuleStatus
@@ -144,7 +146,7 @@ func (s *service) reload() error {
 		return err
 	}
 	saved, err := s.store.Source()
-	if err != nil {
+	if err != nil && !errors.Is(err, store.ErrLocked) {
 		return err
 	}
 	var opened *source.Source
@@ -259,9 +261,13 @@ func (s *service) control() *http.Server {
 		cancel()
 		status := Status{User: now.config.User, Keys: now.signer.Status(ctx)}
 		keys, err := s.store.Keys()
+		if err == nil {
+			status.Sealed, err = s.store.Sealed()
+		}
 		if err != nil {
 			status.StoreError = err.Error()
 		}
+		status.Locked = errors.Is(err, store.ErrLocked)
 		status.Store = len(keys)
 		if now.source != nil {
 			sourceStatus := now.source.Status()
@@ -311,6 +317,16 @@ func (s *service) control() *http.Server {
 			}
 		}
 		return struct{}{}, nil
+	}))
+	mux.HandleFunc("POST /unlock", s.allow(true, func(r *http.Request) (any, error) {
+		var given struct{ Password string }
+		if err := json.NewDecoder(r.Body).Decode(&given); err != nil {
+			return nil, err
+		}
+		if err := s.store.Unlock(given.Password); err != nil {
+			return nil, err
+		}
+		return struct{}{}, s.reload()
 	}))
 	return &http.Server{
 		Handler:           mux,
