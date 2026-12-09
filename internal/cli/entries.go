@@ -127,7 +127,7 @@ func remove(args []string) error {
 
 func list(args []string) error {
 	var listed []service.Listed
-	if err := call(http.MethodGet, "/list", &listed); err != nil {
+	if err := call(http.MethodGet, "/list", nil, &listed); err != nil {
 		return err
 	}
 	for _, item := range listed {

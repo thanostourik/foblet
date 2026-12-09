@@ -81,10 +81,13 @@ func connectSource(settings any) error {
 		return err
 	}
 	var now service.Status
-	if err := call(http.MethodGet, "/status", &now); err != nil {
+	if err := call(http.MethodGet, "/status", nil, &now); err != nil {
 		return err
 	}
 	switch {
+	case now.Locked:
+		fmt.Println(`foblet is locked: the service fetches from it after "sudo foblet unlock".`)
+		return nil
 	case now.Source == nil || now.Source.Error == "":
 		return nil
 	case now.Source.Tried.Before(reloaded):
@@ -264,6 +267,9 @@ func bitwardenDevice() (string, error) {
 		return "", err
 	}
 	saved, err := opened.Source()
+	if errors.Is(err, store.ErrLocked) {
+		return newDeviceID(), nil
+	}
 	if err != nil || saved == nil {
 		return newDeviceID(), err
 	}

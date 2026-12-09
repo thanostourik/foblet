@@ -101,13 +101,13 @@ func startUserServicesAfterFoblet(uid int) error {
 
 func reloadService() error {
 	var reloaded struct{}
-	err := call(http.MethodPost, "/reload", &reloaded)
+	err := call(http.MethodPost, "/reload", nil, &reloaded)
 	if errors.Is(err, errNotRunning) {
 		if err := run("systemctl", "restart", "foblet.service"); err != nil {
 			return err
 		}
 		// the service has just read everything: this call only waits for the source's first answer
-		err = call(http.MethodPost, "/reload", &reloaded)
+		err = call(http.MethodPost, "/reload", nil, &reloaded)
 	}
 	return err
 }
@@ -118,7 +118,7 @@ func writeSigningKey(cfg *config.Config) error {
 		return err
 	}
 	var now service.Status
-	if err := call(http.MethodGet, "/status", &now); err != nil {
+	if err := call(http.MethodGet, "/status", nil, &now); err != nil {
 		return err
 	}
 	for _, key := range now.Keys {

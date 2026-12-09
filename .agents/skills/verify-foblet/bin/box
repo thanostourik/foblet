@@ -41,7 +41,7 @@ case $command in
     esac
     docker rm -f "$name" > /dev/null 2>&1 || true
     docker run -d --name "$name" --label "verify-foblet.run=$VERIFY_RUN_ID" --label "verify-foblet.feature=$feature" \
-      --network "$VERIFY_NETWORK" --dns "$VERIFY_STUB_IP" --hostname "box-$feature" --privileged --cgroupns=private --memory 128m \
+      --network "$VERIFY_NETWORK" --dns "$VERIFY_STUB_IP" --hostname "box-$feature" --privileged --cgroupns=private --memory 256m \
       --tmpfs /run --tmpfs /run/lock -v "$VERIFY_RUN_DIR/foblet:/opt/foblet/foblet:ro" \
       -v "$VERIFY_RUN_DIR/certs/ca.crt:/usr/local/share/ca-certificates/verify-foblet.crt:ro" "$VERIFY_IMAGE" > /dev/null
     deadline=$((SECONDS + 30))

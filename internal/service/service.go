@@ -31,6 +31,8 @@ type Status struct {
 	User       string
 	Store      int
 	StoreError string
+	Sealed     bool
+	Locked     bool
 	Source     *source.Status
 	Keys       []signer.KeyStatus
 	Modules    []ModuleStatus
@@ -144,7 +146,7 @@ func (s *service) reload() error {
 		return err
 	}
 	saved, err := s.store.Source()
-	if err != nil {
+	if err != nil && !errors.Is(err, store.ErrLocked) {
 		return err
 	}
 	var opened *source.Source
@@ -259,9 +261,16 @@ func (s *service) control() *http.Server {
 		cancel()
 		status := Status{User: now.config.User, Keys: now.signer.Status(ctx)}
 		keys, err := s.store.Keys()
+		if err == nil {
+			status.Sealed, err = s.store.Sealed()
+		}
+		if err == nil && status.Sealed {
+			err = s.store.CheckSealed()
+		}
 		if err != nil {
 			status.StoreError = err.Error()
 		}
+		status.Locked = errors.Is(err, store.ErrLocked)
 		status.Store = len(keys)
 		if now.source != nil {
 			sourceStatus := now.source.Status()
@@ -301,15 +310,21 @@ func (s *service) control() *http.Server {
 		if err := s.reload(); err != nil {
 			return nil, err
 		}
-		if connected := s.current().source; connected != nil {
-			ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-			defer cancel()
-			if connected.Attempted() {
-				connected.Refresh(ctx)
-			} else {
-				connected.WaitFirstAttempt(ctx, 20*time.Second)
-			}
+		s.waitForSource(r.Context())
+		return struct{}{}, nil
+	}))
+	mux.HandleFunc("POST /unlock", s.allow(true, func(r *http.Request) (any, error) {
+		var given struct{ Password []byte }
+		if err := json.NewDecoder(r.Body).Decode(&given); err != nil {
+			return nil, err
 		}
+		if err := s.store.Unlock(string(given.Password)); err != nil {
+			return nil, err
+		}
+		if err := s.reload(); err != nil {
+			return nil, fmt.Errorf("the store is unlocked, but the service could not reload: %w", err)
+		}
+		s.waitForSource(r.Context())
 		return struct{}{}, nil
 	}))
 	return &http.Server{
@@ -323,6 +338,20 @@ func (s *service) control() *http.Server {
 			}
 			return context.WithValue(ctx, callerKey{}, uid)
 		},
+	}
+}
+
+func (s *service) waitForSource(ctx context.Context) {
+	connected := s.current().source
+	if connected == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	if connected.Attempted() {
+		connected.Refresh(ctx)
+	} else {
+		connected.WaitFirstAttempt(ctx, 20*time.Second)
 	}
 }
 

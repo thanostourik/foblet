@@ -6,7 +6,9 @@ On a machine where coding agents work, `ssh`, `git` and web services such as an 
 agent that runs as you can read anything you can read: your SSH key, a token in
 `~/.git-credentials`, a password in an environment variable. foblet moves the credentials to a
 separate system user. Your programs ask foblet to sign or to forward a request, and never get the
-credential itself. It starts at boot, so everything works after a reboot with nobody typing.
+credential itself. It starts at boot, so everything works after a reboot with nobody typing. A
+machine that can be stolen can have its store sealed instead, with a password typed once after each
+boot.
 
 ## How it works
 
@@ -17,7 +19,7 @@ credential itself. It starts at boot, so everything works after a reboot with no
 - **Entries.** An entry is one credential. It has an address (`https://tracker.example.com`) or a
   name (`ssh-key`), and holds an optional username, a secret, and an optional note.
 - **The store.** foblet's own folder of entries, `/var/lib/foblet/`. Only the foblet user and root
-  can open it.
+  can open it. It is not encrypted unless you seal it (`sudo foblet seal`).
 - **A source.** A password manager that foblet fetches entries from: Passbolt, Bitwarden (its
   cloud, or a self-hosted Bitwarden or Vaultwarden), or a program of your own for any other. One
   is connected at a time.
@@ -222,7 +224,8 @@ sudo foblet connect bitwarden --url https://vault.example.com --client-id user.0
 ```
 
 The API key and master password are saved in the store, so the service can log in after a
-reboot. Each machine shows as a device named `foblet` in the account's devices.
+reboot. Each machine shows as a device named `foblet` in the account's devices. On a machine with a
+sealed store, each `connect` adds a new one, because the command cannot read the device it saved.
 
 ### `sudo foblet connect command [--program <path>] [--secret-file <file>]`
 
@@ -243,6 +246,56 @@ source stays saved.
 ```sh
 sudo foblet connect command --program /usr/local/lib/foblet/sources/example --secret-file /root/example-token.txt
 ```
+
+### `sudo foblet seal [--password-file <file>]`
+
+Seals the store with a password, for a machine that can be stolen. On a terminal it asks for the
+new password twice. Every entry and the connected source's settings are then encrypted on disk, and
+only the service can open them, after you give it the password. Without the password, the disk
+gives none of them away.
+
+```sh
+sudo foblet seal
+# Password:
+# Password again:
+# The store is sealed. Run "sudo foblet unlock" now and after each boot.
+```
+
+From then on, the service starts locked: after a boot, a restart and `sudo foblet update`. While it
+is locked, nothing that needs an entry works: `ssh`, git, Jira and the source all wait for
+`sudo foblet unlock`, and `foblet status` says so. `set`, `rm` and `connect` still work, and what
+they save is sealed too.
+
+The store holds a key pair. The public key is in `/var/lib/foblet/format.json`, so `set` and
+`connect` can seal with no password. The private key is in the same file, encrypted with a key that
+is made from the password with Argon2id. Each file is sealed to the public key with HPKE.
+
+Running `seal` again asks for the password and seals any file a run that stopped half way left
+open. To change the password, `unseal`, then `seal` again. If you forget the password, the entries
+are lost: remove `/var/lib/foblet`, run `sudo foblet install` and `sudo systemctl restart foblet` to
+start with an empty store.
+
+The service is never swapped out, so the key it holds once unlocked stays off the disk. Hibernation
+still writes memory to disk, unless the disk or its swap is encrypted. Sealing does not wipe what
+the store held before: the disk may still hold the old files in its free space, so change the
+credentials you saved before you sealed, or seal a fresh machine.
+
+### `sudo foblet unlock [--password-file <file>]`
+
+Gives the service the password of the sealed store. The service keeps the store's key in memory
+until it stops, so everything works again until the next boot. A wrong password is refused and
+changes nothing.
+
+```sh
+sudo foblet unlock
+# Password:
+# Unlocked: foblet uses the sealed store until the service stops.
+```
+
+### `sudo foblet unseal [--password-file <file>]`
+
+Turns a sealed store back into one that needs no password: every file is written decrypted again,
+and the service works after a boot with nobody typing.
 
 ### `sudo foblet apply`
 
@@ -382,6 +435,13 @@ addresses
                login entry https://gitlab.example.com: loaded from store
 ```
 
+With a sealed store, the store line ends in `, sealed`. While the service is locked it says:
+
+```text
+store      PROBLEM: the store is sealed and foblet is locked: run "sudo foblet unlock"
+source     unknown while foblet is locked
+```
+
 `list` and `status` work for the configured user and for root.
 
 ### `sudo foblet update`
@@ -394,7 +454,8 @@ Asks GitHub for the latest release. When it is newer than the installed foblet, 
 3. that the program runs here and says it is the version of the release.
 
 Then it runs the new program's `install`, which puts it in place and restarts the service, and
-prints `foblet updated from v0.1.0 to v0.2.0`. If any check fails, it says which one and changes
+prints `foblet updated from v0.1.0 to v0.2.0`. With a sealed store, run `sudo foblet unlock` after
+it. If any check fails, it says which one and changes
 nothing: the installed foblet keeps running. When foblet is already the latest, it prints nothing
 and changes nothing. A release older than the installed foblet is never installed.
 
@@ -643,10 +704,9 @@ push to `main`; `sudo foblet update` uses the key built into the installed foble
 ## Limits
 
 - **Root can read everything foblet holds.** So can anyone who takes the disk out of a machine
-  whose disk is not encrypted. The store is not encrypted: a machine that starts with nobody typing
-  has to keep something on its own disk. A second mode, where the store is sealed with a password
-  typed once after each boot, is planned. The store's `format.json` is there so that it can be
-  added without breaking stores that exist.
+  whose disk is not encrypted, unless the store is sealed: a machine that starts with nobody typing
+  has to keep something on its own disk. A sealed store protects a machine that is switched off. It
+  does not protect against root on a running, unlocked machine, who can read the service's memory.
 - **Anything that makes a user root defeats foblet.** A user in the `docker` group of a normal
   Docker install can become root. Rootless Docker closes that.
 - **Use is not limited.** A program of the configured user can use the key and the addresses for

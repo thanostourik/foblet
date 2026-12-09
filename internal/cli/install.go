@@ -38,6 +38,7 @@ Restart=on-failure
 RestartSec=2
 UMask=0077
 LimitCORE=0
+MemorySwapMax=0
 LimitNOFILE=65536
 NoNewPrivileges=yes
 ProtectSystem=strict

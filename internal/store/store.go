@@ -1,6 +1,8 @@
 package store
 
 import (
+	"bytes"
+	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,21 +14,24 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/thanostourik/foblet/internal/entry"
 )
 
 const (
-	formatFile  = "format.json"
-	entriesDir  = "entries"
-	sourceFile  = "source.json"
-	sealingNone = "none"
+	formatFile      = "format.json"
+	entriesDir      = "entries"
+	sourceFile      = "source.json"
+	sealingNone     = "none"
+	sealingPassword = "password"
 )
 
 type Format struct {
-	Version int    `json:"version"`
-	Sealing string `json:"sealing"`
+	Version  int           `json:"version"`
+	Sealing  string        `json:"sealing"`
+	Password *passwordSeal `json:"password,omitempty"`
 }
 
 type record struct {
@@ -37,7 +42,9 @@ type record struct {
 // Store reaches its files through an os.Root. Root runs the commands that write here, inside a
 // folder that the foblet user owns, and a link planted in that folder must not lead it outside.
 type Store struct {
-	root *os.Root
+	root     *os.Root
+	dir      string
+	unlocked atomic.Pointer[ecdh.PrivateKey]
 }
 
 func Init(dir string, uid, gid int) error {
@@ -62,9 +69,9 @@ func Init(dir string, uid, gid int) error {
 			return err
 		}
 	}
-	s := &Store{root: root}
+	s := &Store{root: root, dir: dir}
 	if _, err := root.Lstat(formatFile); errors.Is(err, fs.ErrNotExist) {
-		return s.write(formatFile, Format{Version: 1, Sealing: sealingNone})
+		return s.writeFormat(Format{Version: 1, Sealing: sealingNone})
 	}
 	return nil
 }
@@ -74,16 +81,58 @@ func Open(dir string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{root: root}
-	var format Format
-	if _, err := s.read(formatFile, &format); err != nil {
+	s := &Store{root: root, dir: dir}
+	if _, err := s.format(); err != nil {
 		return nil, err
 	}
-	if format.Version != 1 || format.Sealing != sealingNone {
-		return nil, fmt.Errorf("the store in %s has format %d with sealing %q, which this version of foblet cannot read",
-			dir, format.Version, format.Sealing)
-	}
 	return s, nil
+}
+
+func (s *Store) format() (Format, error) {
+	var format Format
+	data, err := s.root.ReadFile(formatFile)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return format, err
+	}
+	if err == nil {
+		if err := json.Unmarshal(data, &format); err != nil {
+			return format, fmt.Errorf("%s in the store: %w", formatFile, err)
+		}
+	}
+	known := format.Sealing == sealingNone || format.Sealing == sealingPassword && format.Password != nil
+	if format.Version != 1 || !known {
+		return format, fmt.Errorf("the store in %s has format %d with sealing %q, which this version of foblet cannot read",
+			s.dir, format.Version, format.Sealing)
+	}
+	return format, nil
+}
+
+func (s *Store) writeFormat(format Format) error {
+	data, err := json.Marshal(format)
+	if err != nil {
+		return err
+	}
+	return s.writeFile(formatFile, data)
+}
+
+func (s *Store) Sealed() (bool, error) {
+	format, err := s.format()
+	return format.Sealing == sealingPassword, err
+}
+
+func (s *Store) opener() (*ecdh.PrivateKey, error) {
+	format, err := s.format()
+	if err != nil {
+		return nil, err
+	}
+	if format.Sealing != sealingPassword {
+		return nil, nil
+	}
+	private := s.unlocked.Load()
+	if private == nil || !bytes.Equal(private.PublicKey().Bytes(), format.Password.PublicKey) {
+		return nil, ErrLocked
+	}
+	return private, nil
 }
 
 func (s *Store) Get(key string) (entry.Entry, bool, error) {
@@ -93,18 +142,55 @@ func (s *Store) Get(key string) (entry.Entry, bool, error) {
 }
 
 func (s *Store) Set(key string, value entry.Entry) error {
-	return s.write(entryFile(key), record{Key: key, Entry: value})
+	return s.exclusive(func() error { return s.write(entryFile(key), record{Key: key, Entry: value}) })
 }
 
 func (s *Store) Remove(key string) (bool, error) {
-	err := s.root.Remove(entryFile(key))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+	removed := false
+	err := s.exclusive(func() error {
+		err := s.root.Remove(entryFile(key))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		removed = err == nil
+		return err
+	})
+	return removed, err
+}
+
+func (s *Store) exclusive(change func() error) error {
+	folder, err := s.root.Open(".")
+	if err != nil {
+		return err
 	}
-	return err == nil, err
+	defer folder.Close()
+	if err := syscall.Flock(int(folder.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	return change()
 }
 
 func (s *Store) Keys() ([]string, error) {
+	if _, err := s.opener(); err != nil {
+		return nil, err
+	}
+	names, err := s.entryFiles()
+	if err != nil {
+		return nil, err
+	}
+	var keys []string
+	for _, name := range names {
+		var found record
+		if _, err := s.read(name, &found); err != nil {
+			return nil, err
+		}
+		keys = append(keys, found.Key)
+	}
+	sort.Strings(keys)
+	return keys, nil
+}
+
+func (s *Store) entryFiles() ([]string, error) {
 	folder, err := s.root.Open(entriesDir)
 	if err != nil {
 		return nil, err
@@ -114,19 +200,13 @@ func (s *Store) Keys() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var keys []string
+	var names []string
 	for _, file := range files {
-		if !strings.HasSuffix(file.Name(), ".json") {
-			continue
+		if strings.HasSuffix(file.Name(), ".json") {
+			names = append(names, path.Join(entriesDir, file.Name()))
 		}
-		var found record
-		if _, err := s.read(path.Join(entriesDir, file.Name()), &found); err != nil {
-			return nil, err
-		}
-		keys = append(keys, found.Key)
 	}
-	sort.Strings(keys)
-	return keys, nil
+	return names, nil
 }
 
 func (s *Store) Source() ([]byte, error) {
@@ -139,7 +219,7 @@ func (s *Store) Source() ([]byte, error) {
 }
 
 func (s *Store) SetSource(saved []byte) error {
-	return s.write(sourceFile, json.RawMessage(saved))
+	return s.exclusive(func() error { return s.write(sourceFile, json.RawMessage(saved)) })
 }
 
 func entryFile(key string) string {
@@ -148,12 +228,21 @@ func entryFile(key string) string {
 }
 
 func (s *Store) read(name string, into any) (bool, error) {
+	private, err := s.opener()
+	if err != nil {
+		return false, err
+	}
 	data, err := s.root.ReadFile(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if data, err = openFile(private, name, data); errors.Is(err, ErrLocked) {
+		return false, err
+	} else if err != nil {
+		return false, fmt.Errorf("%s in the store: %w", name, err)
 	}
 	if err := json.Unmarshal(data, into); err != nil {
 		return false, fmt.Errorf("%s in the store: %w", name, err)
@@ -162,10 +251,23 @@ func (s *Store) read(name string, into any) (bool, error) {
 }
 
 func (s *Store) write(name string, value any) error {
+	format, err := s.format()
+	if err != nil {
+		return err
+	}
 	data, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}
+	if format.Sealing == sealingPassword {
+		if data, err = sealFile(format.Password.PublicKey, name, data); err != nil {
+			return err
+		}
+	}
+	return s.writeFile(name, data)
+}
+
+func (s *Store) writeFile(name string, data []byte) error {
 	suffix := make([]byte, 8)
 	rand.Read(suffix)
 	temporary := name + ".new-" + hex.EncodeToString(suffix)
@@ -187,8 +289,19 @@ func (s *Store) write(name string, value any) error {
 	if err := file.Chown(int(owner.Uid), int(owner.Gid)); err != nil {
 		return err
 	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
 	if err := file.Close(); err != nil {
 		return err
 	}
-	return s.root.Rename(temporary, name)
+	if err := s.root.Rename(temporary, name); err != nil {
+		return err
+	}
+	parent, err := s.root.Open(path.Dir(name))
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return parent.Sync()
 }
