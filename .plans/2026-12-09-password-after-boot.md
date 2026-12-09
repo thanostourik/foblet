@@ -1,6 +1,6 @@
 # foblet: password after boot
 
-Status: in progress.
+Status: built in pull request 20 and proven by the verify-foblet recipe `entries-seal`.
 
 ## Goal
 
@@ -74,8 +74,19 @@ know `password` already refuses the store.
 
 `seal` writes `format.json` first and `unseal` writes it last, and a sealed store reads both
 sealed and plain files. So a `seal` or `unseal` that stops half way leaves a store that works, and
-running the command again finishes it. `seal` of a sealed store asks for its password and seals any
-plain file left. To change the password: `unseal`, then `seal`.
+running the command again finishes it. The command says so when it fails, and `foblet status`
+reports plain files in a sealed store as a problem. `seal` of a sealed store asks for its password,
+seals any plain file left and removes temporary files an interrupted write left. To change the
+password: `unseal`, then `seal`.
+
+### Safety of the files
+
+- `set`, `rm`, `connect`, `seal` and `unseal` take a lock on the store folder (`flock`), so two
+  commands never rewrite it at once.
+- Every write is synced before and after its rename: `format.json` holds the only copy of the key.
+- The unit has `MemorySwapMax=0`, so the unlocked key never goes to swap. Hibernation still writes
+  memory to disk, and old plain files may stay in the disk's free space after `seal`: the README
+  says both.
 
 ### Choices
 
