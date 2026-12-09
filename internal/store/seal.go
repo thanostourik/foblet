@@ -177,10 +177,14 @@ func (s *Store) Unseal(password string) error {
 		if err := s.Unlock(password); err != nil {
 			return err
 		}
-		if err := s.rewrite(nil); err != nil {
+		err := s.rewrite(nil)
+		if err == nil {
+			err = s.writeFormat(Format{Version: 1, Sealing: sealingNone})
+		}
+		if err != nil {
 			return fmt.Errorf(`the store is only partly unsealed, run "sudo foblet unseal" again: %w`, err)
 		}
-		return s.writeFormat(Format{Version: 1, Sealing: sealingNone})
+		return nil
 	})
 }
 
@@ -188,13 +192,8 @@ func (s *Store) rewrite(public []byte) error {
 	if err := s.removeUnfinished(); err != nil {
 		return err
 	}
-	names, err := s.entryFiles()
+	names, err := s.files()
 	if err != nil {
-		return err
-	}
-	if _, err := s.root.Lstat(sourceFile); err == nil {
-		names = append(names, sourceFile)
-	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	for _, name := range names {
@@ -237,6 +236,47 @@ func (s *Store) removeUnfinished() error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+func (s *Store) files() ([]string, error) {
+	names, err := s.entryFiles()
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.root.Lstat(sourceFile); err == nil {
+		names = append(names, sourceFile)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return names, nil
+}
+
+func (s *Store) CheckSealed() error {
+	names, err := s.files()
+	if err != nil {
+		return err
+	}
+	plain := 0
+	for _, name := range names {
+		data, err := s.root.ReadFile(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var file sealedFile
+		if err := json.Unmarshal(data, &file); err != nil {
+			return fmt.Errorf("%s in the store: %w", name, err)
+		}
+		if file.Sealed == nil {
+			plain++
+		}
+	}
+	if plain > 0 {
+		return fmt.Errorf(`the store has files that are not sealed (%d): run "sudo foblet seal" again`, plain)
 	}
 	return nil
 }

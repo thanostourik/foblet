@@ -11,6 +11,7 @@
 # expects: seal, unlock and unseal refuse a user who is not root, and seal refuses an empty password and two different ones (internal/cli/seal.go: storePassword) -> Refuse password input
 # expects: seal again asks for the password and seals any file left open (README.md:   Running `seal` again asks for the password and seals any file a run that stopped half way left open. To change the password, `unseal`, then `seal` again. If you forget the password, the entries are lost: remove `/var/lib/foblet`, run `sudo foblet install` and `sudo systemctl restart foblet` to start with an empty store.; internal/store/seal.go: rewrite) -> Seal again
 # expects: seal of a store the service has unlocked keeps it unlocked and says to unlock only after each boot (internal/cli/seal.go: seal) -> Seal again
+# expects: status reports a sealed store that still has plain files, as a seal that was stopped leaves it (internal/store/seal.go: CheckSealed, internal/service/service.go: GET /status) -> Seal again
 # expects: seal removes the temporary files an interrupted write left, which may hold a secret in plain text (internal/store/seal.go: removeUnfinished) -> Seal again
 # expects: unseal writes every file decrypted again and the service works after a start with nobody typing (README.md: ## `sudo foblet unseal [--password-file <file>]`; internal/store/seal.go: Unseal, internal/cli/seal.go: unseal) -> Unseal
 # expects: unlock of a store that is not sealed says so (internal/store/seal.go: Unlock) -> Unseal
@@ -92,7 +93,7 @@ hash=$(printf '%s' "https://$h-c.example.com" | sha256sum | cut -d' ' -f1)
 box root cat "$store/entries/$hash.json" | jq -e 'keys == ["sealed"]' > /dev/null
 
 step "Wrong password" "foblet unlock with a wrong password is refused, POST /unlock from the configured user is refused with 403 even with the right password, and the service stays locked."
-box dev curl -sS -w '\n%{http_code}' --unix-socket /run/foblet/control.sock -X POST -d '{"Password":"verify-entries-seal-password"}' http://foblet/unlock > "$EVIDENCE/unlock-dev.txt"
+box dev curl -sS -w '\n%{http_code}' --unix-socket /run/foblet/control.sock -X POST -d "{\"Password\":\"$(b64 verify-entries-seal-password)\"}" http://foblet/unlock > "$EVIDENCE/unlock-dev.txt"
 test "$(tail -n 1 "$EVIDENCE/unlock-dev.txt")" = 403
 password verify-entries-seal-wrong
 if box root foblet unlock --password-file /root/password.txt > "$EVIDENCE/unlock-wrong.txt" 2>&1; then exit 1; fi
@@ -118,11 +119,13 @@ grep -q 'Unlocked' "$EVIDENCE/unlock-tty.txt"
 if grep -q verify-entries-seal-password "$EVIDENCE/unlock-tty.txt"; then echo "the password was shown"; exit 1; fi
 works
 
-step "Seal again" "A plain entry file and a temporary file left in the sealed store: the entry is read, and foblet seal again with a wrong password is refused; with the right one it seals the entry, removes the temporary file, and the service stays unlocked."
+step "Seal again" "A plain entry file and a temporary file left in the sealed store: the entry is read and status reports it as not sealed, and foblet seal again with a wrong password is refused; with the right one it seals the entry, removes the temporary file, and the service stays unlocked."
 plain_hash=$(printf '%s' verify-entries-seal-left | sha256sum | cut -d' ' -f1)
 box root sh -c "printf '%s' '{\"key\":\"verify-entries-seal-left\",\"secret\":\"verify-entries-seal-secret-left\"}' > $store/entries/$plain_hash.json && chown foblet:foblet $store/entries/$plain_hash.json"
 box root sh -c "printf '%s' '{\"secret\":\"verify-entries-seal-secret-unfinished\"}' > $store/entries/$plain_hash.json.new-0123456789abcdef"
-box dev foblet status | grep -q -x 'store      4 entries, sealed'
+box dev foblet status > "$EVIDENCE/status-plain-left.txt" || true
+grep -q -x 'store      PROBLEM: the store has files that are not sealed (1): run "sudo foblet seal" again' "$EVIDENCE/status-plain-left.txt"
+box dev foblet list | grep -q -x 'store     verify-entries-seal-left'
 password verify-entries-seal-wrong
 if box root foblet seal --password-file /root/password.txt > "$EVIDENCE/seal-again-wrong.txt" 2>&1; then exit 1; fi
 grep -q 'wrong password' "$EVIDENCE/seal-again-wrong.txt"

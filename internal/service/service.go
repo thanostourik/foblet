@@ -264,6 +264,9 @@ func (s *service) control() *http.Server {
 		if err == nil {
 			status.Sealed, err = s.store.Sealed()
 		}
+		if err == nil && status.Sealed {
+			err = s.store.CheckSealed()
+		}
 		if err != nil {
 			status.StoreError = err.Error()
 		}
