@@ -2,6 +2,8 @@
 # launch.sh: create or reuse the run's environment: a Docker network of its own with no way out, MariaDB and a real
 # Passbolt, a real Vaultwarden, the stub container (bin/stub), the Passbolt admin account, and the run's test build of foblet that every box
 # installs. A second call rebuilds foblet when its source changed and restarts the stub when its source changed.
+# VERIFY_APP=dev and VERIFY_APP=build run the same foblet: a Go program has no dev server. The run starts no process of its
+# own, only containers, so nothing here needs bin/detach, and VERIFY_KEEP_APP leaves nothing running to keep.
 set -euo pipefail
 : "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
 : "${VERIFY_RUN_ID:=$(cat "$VERIFY_SKILL/.cache/run-id")}"
@@ -49,12 +51,12 @@ flock -u 8
 if [[ ! -s "$run/certs/server.crt" ]]; then
   certs=$run/certs
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 30 -subj "/CN=verify-foblet $VERIFY_RUN_ID CA" \
-    -keyout "$certs/ca.key" -out "$certs/ca.crt" 2> /dev/null
+    -keyout "$certs/ca.key" -out "$certs/ca.crt"
   openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=verify-foblet stub" \
-    -keyout "$certs/server.key" -out "$certs/server.csr" 2> /dev/null
+    -keyout "$certs/server.key" -out "$certs/server.csr"
   printf 'subjectAltName=DNS:passbolt.example.com,DNS:example.com,DNS:*.example.com,DNS:*.atlassian.net,DNS:api.media.atlassian.com,DNS:api.github.com,DNS:github.com\nextendedKeyUsage=serverAuth\n' > "$certs/san.ext"
   openssl x509 -req -in "$certs/server.csr" -CA "$certs/ca.crt" -CAkey "$certs/ca.key" -CAcreateserial -days 30 \
-    -extfile "$certs/san.ext" -out "$certs/server.crt.tmp" 2> /dev/null
+    -extfile "$certs/san.ext" -out "$certs/server.crt.tmp"
   mv "$certs/server.crt.tmp" "$certs/server.crt"
   chmod 644 "$certs/server.key"
 fi
@@ -132,11 +134,11 @@ until passbolt_ready; do
   sleep 0.5
 done
 until docker exec "$prefix-stub" curl -sf --max-time 2 -o /dev/null https://vault.example.com/alive; do
-  ((SECONDS < deadline)) || { echo "launch.sh: Vaultwarden did not answer" >&2; docker logs --tail 20 "$prefix-vaultwarden" >&2; exit 1; }
+  ((SECONDS < deadline)) || { echo "launch.sh: Vaultwarden did not answer within 240 s" >&2; docker logs --tail 20 "$prefix-vaultwarden" >&2; exit 1; }
   sleep 0.5
 done
 until docker exec "$prefix-stub" curl -s --max-time 2 -o /dev/null http://127.0.0.1:8080/requests/x; do
-  ((SECONDS < deadline)) || { echo "launch.sh: the stub's admin port did not answer" >&2; docker logs --tail 20 "$prefix-stub" >&2; exit 1; }
+  ((SECONDS < deadline)) || { echo "launch.sh: the stub's admin port did not answer within 240 s" >&2; docker logs --tail 20 "$prefix-stub" >&2; exit 1; }
   sleep 0.5
 done
 

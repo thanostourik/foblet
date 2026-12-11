@@ -5,13 +5,16 @@
 #   agent-raw dev sign <blob> <flags>        sign request for the public key blob (base64, the second field of a public key
 #                                            line) with the agent's flags (0, 2 = rsa-sha2-256, 4 = rsa-sha2-512); prints
 #                                            "reply 14 <signature type>" or "reply 5" (failure)
-# When the agent closes the connection (a refused user), it prints "no reply" on stderr and exits 1.
+# When the agent closes the connection (a refused user), it prints "no reply" on stderr and exits 1, as when it has not
+# answered after 30 s.
 set -euo pipefail
 : "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
 user=${1:?usage: see the header of bin/agent-raw}
 exec "$VERIFY_SKILL/bin/box" "$user" perl - "${@:2}" <<'PERL'
 use strict; use warnings; use Socket; use MIME::Base64;
 my ($cmd, @args) = @ARGV;
+$SIG{ALRM} = sub { die "no reply: the agent did not answer within 30 s\n" };
+alarm 30;
 socket(my $s, PF_UNIX, SOCK_STREAM, 0) or die "socket: $!\n";
 connect($s, sockaddr_un("/run/foblet/ssh.sock")) or die "connect: $!\n";
 sub str { return pack("N", length($_[0])) . $_[0]; }

@@ -36,6 +36,8 @@ Isolation level: full. Each run owns a Docker network with no way out (`--intern
 - The run's foblet is `bin/test-build.sh dev`: this checkout's source copied under `.cache/build/`, with shorter timers
   and the run's release key. `launch.sh` places it at `.cache/run/<id>/foblet`; each box mounts it at
   `/opt/foblet/foblet`, and `box up` runs `/opt/foblet/foblet install --user dev`, which copies it to `/usr/local/bin`.
+- `VERIFY_APP=dev` and `VERIFY_APP=build` run that same build: foblet is a Go program with no dev server. For the same
+  reason `reloads` is empty, so a second `up` always calls `launch.sh` in full.
 - Build cache shared by runs and lanes, which `cleanup.sh` leaves: the box image `verify-foblet-box:<hash>` (Ubuntu 26.04
   with systemd, OpenSSH, git, curl, jq, openssl, dnsmasq; label `verify-foblet.cache=1`), `.cache/build/`, and the
   release key `.cache/release-key/`.
