@@ -21,6 +21,8 @@ Isolation level: full. Each run owns a Docker network with no way out (`--intern
   the run's Passbolt, `vault.example.com` to the run's Vaultwarden, anything else fails.
 - Rootless Docker: `--privileged` in a box gives root only inside the box's user namespace, mapped to the developer's own
   user. The box's systemd, users and files never touch the host.
+  `bin/launch.sh` refuses any other Docker: there a box is the machine's real root, and its systemd sets the machine's
+  kernel settings.
 - Unreachable success paths: a real GitHub release signed with the real release key (the run's foblet holds the run's
   own key, see Timers and update); a real Jira Server or Jira Cloud (a stub answers, see Stubs); Bitwarden's cloud
   (`vault.bitwarden.com`, Vaultwarden stands in for it); a real directory service for users (README Limits); arm64.

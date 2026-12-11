@@ -5,6 +5,11 @@
 # VERIFY_APP=dev and VERIFY_APP=build run the same foblet: a Go program has no dev server. The run starts no process of its
 # own, only containers, so nothing here needs bin/detach, and VERIFY_KEEP_APP leaves nothing running to keep.
 set -euo pipefail
+security=$(docker info -f '{{.SecurityOptions}}')
+if [[ "$security" != *name=rootless* ]]; then
+  echo "launch.sh: this Docker is not rootless, so a privileged box would run as the machine's real root: use rootless Docker (PROJECT.md, Isolation)" >&2
+  exit 1
+fi
 : "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
 : "${VERIFY_RUN_ID:=$(cat "$VERIFY_SKILL/.cache/run-id")}"
 root=$(cd "$VERIFY_SKILL/../../.." && pwd)
