@@ -5,11 +5,6 @@
 # VERIFY_APP=dev and VERIFY_APP=build run the same foblet: a Go program has no dev server. The run starts no process of its
 # own, only containers, so nothing here needs bin/detach, and VERIFY_KEEP_APP leaves nothing running to keep.
 set -euo pipefail
-security=$(docker info -f '{{.SecurityOptions}}')
-if [[ "$security" != *name=rootless* ]]; then
-  echo "launch.sh: this Docker is not rootless, so a privileged box would run as the machine's real root: use rootless Docker (PROJECT.md, Isolation)" >&2
-  exit 1
-fi
 : "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
 : "${VERIFY_RUN_ID:=$(cat "$VERIFY_SKILL/.cache/run-id")}"
 root=$(cd "$VERIFY_SKILL/../../.." && pwd)
@@ -25,6 +20,12 @@ running() { [[ "$(docker inspect -f '{{.State.Running}}' "$1" 2> /dev/null)" == 
 hash_of() { (cd "$root" && git ls-files -co --exclude-standard -- "$@" | sort | xargs sha256sum | sha256sum | cut -c 1-16); }
 
 image=$("$VERIFY_SKILL/bin/image")
+uid_map=$(docker run --rm --label "$label" --network none --entrypoint cat "$image" /proc/self/uid_map)
+read -r _ root_outside _ <<< "$uid_map"
+if [[ "$root_outside" == 0 ]]; then
+  echo "launch.sh: root in this Docker's containers is the machine's real root, and boxes are privileged: use rootless Docker (PROJECT.md, Isolation)" >&2
+  exit 1
+fi
 
 mkdir -p "$cache/build"
 exec 8> "$cache/build/.lock"
