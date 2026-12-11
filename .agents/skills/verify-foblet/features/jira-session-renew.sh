@@ -14,7 +14,7 @@
 # expects: a read answered as a visitor even after a new login is an error (internal/forward/jira.go: RoundTrip, internal/forward/jira.go: errAnonymous) -> Anonymous read
 # expects: a write answered as a visitor with success is not sent again, and the next request logs in first (internal/forward/jira.go: RoundTrip, internal/forward/jira.go: afterAnswer) -> Anonymous write
 # expects: a body over 16 MiB is not sent twice: when the session had ended the request fails and asks to send it again (internal/forward/jira.go: RoundTrip, internal/forward/jira.go: send, internal/forward/jira.go: errResend) -> Big body
-# expects: an answer to a request sent with an older session does not change the newer session (internal/forward/jira.go: afterAnswer) -> not driven: it needs a second request answered after another request renewed the session
+# expects: an answer to a request sent with an older session does not change the newer session (internal/forward/jira.go: afterAnswer) -> Older session answer
 
 host=jira-session-renew.example.com
 cloud=jira-session-renew.atlassian.net
@@ -117,3 +117,21 @@ wait_for 20 session_old
 if j attachment upload "$key" /home/dev/verify-renew-big.bin > "$EVIDENCE/big.txt" 2>&1; then exit 1; fi
 cat "$EVIDENCE/big.txt"
 grep -q 'keeps no body over 16 MiB' "$EVIDENCE/big.txt"
+
+step "Older session answer" "An answer to a request sent with an older session does not change the newer session: after a second request renewed the session, the held answer's Set-Cookie is ignored, and the next request makes no login."
+j api GET /rest/api/2/myself > /dev/null
+since=$SECONDS
+j api GET '/stub/echo?late=10000&header=Set-Cookie:JSESSIONID=verify-renew-stale%3B%20Path=/' > "$EVIDENCE/older-a.txt" 2>&1 &
+pid_a=$!
+a_seen() { stub requests "$host" | jq -e 'any(.[]; .path | startswith("/stub/echo?late=10000"))' > /dev/null; }
+wait_for 10 a_seen
+session_aged() { test $((SECONDS - since)) -ge 3; }
+wait_for 20 session_aged
+stub end-sessions "$host"
+before=$(logins)
+j api GET /rest/api/2/myself | jq -e '.name == "verify-renew-user"' > /dev/null
+test "$(logins)" -eq $((before + 1))
+kill -0 "$pid_a"
+wait "$pid_a"
+j api GET /rest/api/2/myself | jq -e '.name == "verify-renew-user"' > /dev/null
+test "$(logins)" -eq $((before + 1))

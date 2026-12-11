@@ -8,14 +8,14 @@
 # expects: before its first fetch has worked, foblet tries again after a short retry during its first minute instead of waiting a whole refresh (internal/source/source.go: Run) -> Retry before first fetch
 # expects: a lookup right after the service starts waits for Passbolt's first answer, and does not wait on when that answer is a failure (internal/source/source.go: WaitFirstAttempt, internal/source/source.go: Attempted) -> Fetch at start, Retry before first fetch
 # expects: a saved key or passphrase that cannot be used is reported, not retried as a refusal (internal/source/passbolt/passbolt.go: fetch) -> Unusable key
-# expects: a refresh that starts while another one runs waits for it (internal/source/source.go: Refresh) -> not driven: it takes a second refresh landing between two statements of the first
+# expects: a refresh that starts while another one runs waits for it, so two runs never overlap, those of reloads and of the regular refresh alike (internal/source/source.go: Refresh) -> Refreshes never overlap
 # expects: an item whose secret cannot be read is left out and counted (internal/source/passbolt/passbolt.go: fetch) -> Unreadable item
 
 E=verify-entries-passbolt-sync-1@example.com
 accounts=$VERIFY_RUN_DIR/data/passbolt
 p=verify-entries-passbolt-sync
 
-cleanup() { passbolt delete-user "$E" || true; }
+cleanup() { passbolt delete-user "$E" || true; BOX=refresh box rm || true; }
 listing() { box dev foblet list; }
 has_item() { listing | grep -q "passbolt  $1"; }
 proxy_up() {
@@ -110,3 +110,38 @@ step "Unusable key" "A saved passphrase that does not open the key is reported a
 box root sh -c 'jq ".passphrase = \"wrong\"" /var/lib/foblet/source.json > /root/source.json && cat /root/source.json > /var/lib/foblet/source.json'
 box root systemctl restart foblet
 wait_for 30 sh -c "box dev foblet status > '$EVIDENCE/status-key.txt'; grep -q 'is not usable' '$EVIDENCE/status-key.txt'"
+
+step "Refreshes never overlap" "In a box of its own, two reloads sent at once while the program takes 1 s per run each make a run of their own, and no run of the program, from a reload or the regular refresh, starts before the previous one ended."
+BOX=refresh box up > /dev/null
+cat > "$EVIDENCE/slow-program" <<'SH'
+#!/bin/bash
+echo "run-start $$ $(date +%s%N)" >&2
+timeout 1 tail -f /dev/null
+echo "run-end $$ $(date +%s%N)" >&2
+echo '{"items":[]}'
+SH
+BOX=refresh box root mkdir -p /usr/local/lib/foblet/sources
+BOX=refresh box root chmod 755 /usr/local/lib/foblet /usr/local/lib/foblet/sources
+BOX=refresh box put "$EVIDENCE/slow-program" /usr/local/lib/foblet/sources/slow
+BOX=refresh box root chmod 755 /usr/local/lib/foblet/sources/slow
+BOX=refresh box root foblet connect command --program /usr/local/lib/foblet/sources/slow 2> /dev/null | grep -q 'it has 0 entries for this account'
+reload() { BOX=refresh box root curl -sS -f -X POST --unix-socket /run/foblet/control.sock http://foblet/reload; }
+t0=$(BOX=refresh box root date +%s%N)
+reload > "$EVIDENCE/reload-1.txt" 2>&1 &
+first=$!
+reload > "$EVIDENCE/reload-2.txt" 2>&1 &
+second=$!
+rc1=0; rc2=0
+wait $first || rc1=$?
+wait $second || rc2=$?
+t1=$(BOX=refresh box root date +%s%N)
+test "$rc1" -eq 0
+test "$rc2" -eq 0
+wait_for 20 sh -c "BOX=refresh box root journalctl -u foblet -o cat > '$EVIDENCE/journal-slow.txt'; test \$(grep -c '^command: run-end ' '$EVIDENCE/journal-slow.txt') -ge 4"
+grep -E '^command: run-(start|end) ' "$EVIDENCE/journal-slow.txt" | awk '{print $4, $2, $3}' | sort -n > "$EVIDENCE/runs-slow.txt"
+awk '$2 == "run-start" { if (open) { print "run started before the previous one ended: " $0; bad = 1 } open = 1; next }
+     $2 == "run-end" { if (!open) { print "run ended without a start: " $0; bad = 1 } open = 0 }
+     END { exit bad }' "$EVIDENCE/runs-slow.txt"
+during=$(awk -v a="$t0" -v b="$t1" '$2 == "run-start" && $1 >= a && $1 <= b' "$EVIDENCE/runs-slow.txt" | wc -l)
+echo "runs started during the two reloads: $during" >> "$EVIDENCE/runs-slow.txt"
+test "$during" -ge 2

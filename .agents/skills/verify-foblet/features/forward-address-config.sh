@@ -18,7 +18,7 @@
 # expects: the store is not encrypted: root reads every secret, and format.json says the store is not sealed (README.md:   **Root can read everything foblet holds.** So can anyone who takes the disk out of a machine whose disk is not encrypted, unless the store is sealed: a machine that starts with nobody typing has to keep something on its own disk. A sealed store protects a machine that is switched off. It does not protect against root on a running, unlocked machine, who can read the service's memory.) -> Root reads store
 # expects: foblet documents its limits (README.md: ## Limits) -> Root reads store, Linux only
 # expects: foblet runs on Linux only: a Linux program for a Linux machine (README.md:   **Linux only.** A Windows version is planned. macOS is not.) -> Linux only
-# expects: the Passbolt account must not ask for a second login step (README.md:   **The Passbolt account must not ask for a second login step (MFA).**) -> not driven: it needs a Passbolt account that has enrolled a TOTP device, which only the browser extension's setup flow makes, and foblet has no code that checks it
+# expects: the Passbolt account must not ask for a second login step (README.md:   **The Passbolt account must not ask for a second login step (MFA).**) -> MFA account refused
 
 name=verify-forward-address-config
 host=verify-forward-address-config.example.com
@@ -27,7 +27,9 @@ host3=verify-forward-address-config-3.example.com
 host4=verify-forward-address-config-4.example.com
 secret=verify-forward-address-config-secret-1
 
-cleanup() { box rm || true; }
+mfa=verify-forward-address-config-mfa-$(date +%s)@example.com
+
+cleanup() { passbolt delete-user "$mfa" > /dev/null 2>&1 || true; box rm || true; }
 
 # the address answers: the echo upstream sends 200
 listening() { box dev curl -s -f -o /dev/null --max-time 10 "$@"; }
@@ -182,3 +184,12 @@ jq -e '.sealing == "none"' "$EVIDENCE/format.json" > /dev/null
 step "Linux only" "The box is Linux and the installed foblet is a Linux (ELF) program."
 test "$(box root uname -s)" = Linux
 test "$(box root sh -c 'head -c 4 /usr/local/bin/foblet | tail -c 3')" = ELF
+
+step "MFA account refused" "A Passbolt account that asks for a one-time code after each login cannot be connected: foblet connect fails and saves nothing."
+passbolt user "$mfa" > /dev/null
+passbolt require-totp "$mfa" > /dev/null
+rc=0
+pb-connect "$mfa" > "$EVIDENCE/mfa-connect.txt" 2>&1 || rc=$?
+test "$rc" -ne 0
+grep -q -F 'nothing was saved: Passbolt login at https://passbolt.example.com failed: getting CSRF Token: MFA callback is not defined' "$EVIDENCE/mfa-connect.txt"
+box dev foblet status | grep -q 'source  *not connected'
