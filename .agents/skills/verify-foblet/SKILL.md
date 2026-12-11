@@ -64,6 +64,10 @@ names, and report every feature `blocked: no isolation`. Otherwise:
    - `verify up` reuses the run's environment when it is already up. It restarts the
      app, plus any dependency whose files changed: each runs the code it started with.
      Keep the environment up for the whole task.
+   - `verify up` prints `no app restart` when it left the app running, because the app's
+     dev server reloads every file you changed (the skill's `reloads` file lists those
+     folders). It sees only files git tracks or would add. After a change to a file git
+     ignores, such as a local env file, run `verify down` first.
    - The environment also keeps what earlier code did to it, such as the migrations it
      applied. When a change or a rebase alters one of those (edits, renames or renumbers an
      applied migration, or adds one before it), run `verify down` first, so `verify up`
@@ -168,7 +172,11 @@ commands. Wait until it finishes, then read its output once. Do not poll it or t
 - Every `verify` on the machine, from every project and thread, shares one queue. A feature
   starts only while the reserve stays free, which is 20% of memory by default. One feature
   always runs. The user sets another reserve with `VERIFY_RESERVE=<percent>` or the file
-  `~/.config/verify/reserve`. A feature of a drive with fewer features starts first, so a
+  `~/.config/verify/reserve`. The reserve applies to every memory limit the run lives under:
+  the machine, each cgroup above `verify` that sets `memory.max`, and each one above the
+  Docker containers the run starts. Each limit keeps that share of itself free, and the
+  tightest one decides. Inactive file cache counts as free inside a cgroup. With no cgroup
+  limit, only the machine counts. A feature of a drive with fewer features starts first, so a
   drive of one feature does not wait behind `verify all`. A summary line with
   `waiting for room` says how long features waited. The time a pass shows does not include
   that wait.
@@ -176,7 +184,10 @@ commands. Wait until it finishes, then read its output once. Do not poll it or t
   first. `verify up --lanes N` keeps exactly N. A drive also starts lanes itself, up to the
   number in the skill's `lanes` file, when both hold:
   - its `# alone` features take at least twice as long as a copy takes to start;
-  - the copy, with a feature running on it, fits in memory beside the reserve.
+  - the copy, with a feature running on it, fits beside the reserve of every limit. The
+    first `up` of a run measures how much memory a copy took under each limit, so a copy
+    whose stack runs in containers counts only its browser against the cgroup of `verify`.
+    A limit that `up` has not measured yet counts the whole copy.
 
   The summary line of a feature that ran on a lane names it (`lane 1`).
 - In a companion repo, `apps` lists the app repos, and `verify` finds each app's clone
