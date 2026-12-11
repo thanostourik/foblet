@@ -16,7 +16,7 @@ shorten() {
   local file=$src/$1 name=$2 from=$3 to=$4
   sed -i -E "s/^(\s*$name\s*=\s*)$from$/\1$to/" "$file"
   local line
-  line=$(grep -E "^\s*$name\s*=" "$file")
+  line=$(grep -E "^\s*$name\s*=" "$file") || true
   [[ "$line" == *"= $to" ]] || { echo "test-build.sh: $1 has no '$name = $from' any more; update the Timers section of PROJECT.md and this script" >&2; exit 1; }
 }
 shorten internal/source/source.go refreshEvery 'time\.Minute' '3 * time.Second'

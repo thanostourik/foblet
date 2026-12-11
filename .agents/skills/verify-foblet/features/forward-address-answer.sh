@@ -26,8 +26,6 @@
 # expects: Git LFS gets the login blanked out of the answer, so the download that follows is refused (README.md:   **Git LFS does not work through a `git = true` address.** The git server answers an LFS request with the login, for the program to use at the server's real address. foblet blanks it out, so the download that follows is refused.) -> Git LFS
 # expects: the login is blanked out of an error that quotes it (internal/forward/hide.go: HideInError, Error) -> Hide login in error
 # expects: the login is blanked out of an error of reading the answer, such as a broken trailer line, which foblet logs (internal/forward/hide.go: Read, internal/forward/relay.go: relay) -> Hide login in read error
-# expects: closing the answer closes the service's answer (internal/forward/hide.go: Close) -> not driven: the local address closes the body of the answer after each answer, and no caller or log shows the difference
-# expects: a hidden error still holds the error it wraps (internal/forward/hide.go: Unwrap) -> not driven: only an errors.Is or errors.As reads it, and no answer or log shows the difference
 
 h=verify-forward-address-answer.example.com
 h1=h1-verify-forward-address-answer.example.com

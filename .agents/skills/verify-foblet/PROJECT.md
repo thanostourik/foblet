@@ -21,6 +21,9 @@ Isolation level: full. Each run owns a Docker network with no way out (`--intern
   the run's Passbolt, `vault.example.com` to the run's Vaultwarden, anything else fails.
 - Rootless Docker: `--privileged` in a box gives root only inside the box's user namespace, mapped to the developer's own
   user. The box's systemd, users and files never touch the host.
+  `bin/launch.sh` refuses a Docker whose container root is the machine's real root, where a box's systemd sets the
+  machine's kernel settings. It reads the user mapping (`/proc/self/uid_map`) of an unprivileged container: a rootless
+  Docker that runs inside another user namespace does not list `rootless` in `docker info`.
 - Unreachable success paths: a real GitHub release signed with the real release key (the run's foblet holds the run's
   own key, see Timers and update); a real Jira Server or Jira Cloud (a stub answers, see Stubs); Bitwarden's cloud
   (`vault.bitwarden.com`, Vaultwarden stands in for it); a real directory service for users (README Limits); arm64.
@@ -36,6 +39,8 @@ Isolation level: full. Each run owns a Docker network with no way out (`--intern
 - The run's foblet is `bin/test-build.sh dev`: this checkout's source copied under `.cache/build/`, with shorter timers
   and the run's release key. `launch.sh` places it at `.cache/run/<id>/foblet`; each box mounts it at
   `/opt/foblet/foblet`, and `box up` runs `/opt/foblet/foblet install --user dev`, which copies it to `/usr/local/bin`.
+- `VERIFY_APP=dev` and `VERIFY_APP=build` run that same build: foblet is a Go program with no dev server. For the same
+  reason `reloads` is empty, so a second `up` always calls `launch.sh` in full.
 - Build cache shared by runs and lanes, which `cleanup.sh` leaves: the box image `verify-foblet-box:<hash>` (Ubuntu 26.04
   with systemd, OpenSSH, git, curl, jq, openssl, dnsmasq; label `verify-foblet.cache=1`), `.cache/build/`, and the
   release key `.cache/release-key/`.
@@ -114,7 +119,10 @@ request: `stub requests <host>`.
   404), attachments (upload needs `X-Atlassian-Token: no-check`; download at `/secure/attachment/<id>/<name>`).
   Issue types: Task, Bug, Story. Fields other than summary, description, labels, resolution and `customfield_*` are
   refused with 400. `stub end-sessions <host>` ends every session, as Jira does. `/stub/redirect?to=<url>&status=<code>`
-  answers a redirect and `/stub/echo` echoes, both behind the login. It cannot: paginate search beyond `startAt`, check
+  answers a redirect and `/stub/echo` echoes, both behind the login. To hold an answer back after Jira has handled the
+  request: `late=<ms>` in any Jira request's query, or `"loginLate":<ms>` in the host's config for its session logins
+  (the login already shows in `stub jira-state` and `stub requests` meanwhile). The same Jira also answers under the
+  path `/jira`, in any case. It cannot: paginate search beyond `startAt`, check
   permissions per project, or send 1xx answers.
 - `<x>.atlassian.net`: Jira Cloud, the same API with Basic email:token on every request, users by `accountId`, search
   at `/rest/api/2/search/jql` with `nextPageToken`, attachments downloaded from `/rest/api/2/attachment/content/<id>`,
@@ -146,7 +154,7 @@ request: `stub requests <host>`.
   for this account.`
 - `vaultwarden user|org|member|remove-member|create|update|trash|change-password|delete-user ...` (header of
   `bin/vaultwarden`). `create` prints the item's id.
-- `passbolt user|create|update|delete|list|delete-user ...` (header of `bin/passbolt`). Make items before `pb-connect`,
+- `passbolt user|create|update|delete|list|delete-user|require-totp ...` (header of `bin/passbolt`). Make items before `pb-connect`,
   or wait for the next fetch (below).
 - `jira-entry <host> <user> <secret> [<front user>:<front password>]`: stub Jira plus the store entry, plus with a front
   login the entry `https://<host>/auth-gate` and the module `front-<first label of host>`.
@@ -215,6 +223,8 @@ request: `stub requests <host>`.
   secret that cannot be decrypted). Passbolt itself refuses a secret encrypted for another account and garbage armor.
 - Vaultwarden, like Bitwarden, leaves SSH key items out of the sync unless the client says it is version 2024.12.0 or
   later (`Bitwarden-Client-Version`); foblet says 2025.1.0. Its names (the account's `name`) take at most 50 characters.
+- After `passbolt require-totp <email>`, foblet's fetch and connect fail with `MFA callback is not defined`, and what it
+  fetched before stays listed.
 - A Vaultwarden owner cannot be deleted while it owns an organization: `vaultwarden delete-user` deletes its
   organizations first. Delete members before owners in `cleanup`.
 - Changing a Vaultwarden account's master password ends its access tokens (the next sync answers 401 `Invalid security

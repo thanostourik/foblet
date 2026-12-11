@@ -13,7 +13,7 @@ cp -r "$root/go.mod" "$root/go.sum" "$root/main.go" "$root/internal" "$src/"
 case $mode in
   empty) : > "$src/internal/cli/release-key.pem" ;;
   broken) printf -- '-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n' > "$src/internal/cli/release-key.pem" ;;
-  rsa) openssl genrsa 2048 2> /dev/null | openssl rsa -pubout > "$src/internal/cli/release-key.pem" 2> /dev/null ;;
+  rsa) openssl genrsa 2048 | openssl pkey -pubout > "$src/internal/cli/release-key.pem" ;;
   *) echo "key-build: unknown mode $mode" >&2; exit 2 ;;
 esac
 (cd "$src" && CGO_ENABLED=0 go build -trimpath -o "$out.tmp.$$" .)

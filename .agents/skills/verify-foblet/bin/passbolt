@@ -9,6 +9,8 @@
 #   passbolt delete <email> <id>
 #   passbolt list <email>                   the items the account can read, as JSON
 #   passbolt delete-user <email>            delete the account, as the admin
+#   passbolt require-totp <email>           the account must give a one-time code after each login (MFA) from now on; the
+#                                           other commands then fail for it, except delete-user
 # Name accounts verify-<feature>-<n>@example.com.
 set -euo pipefail
 : "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
@@ -25,7 +27,7 @@ case $command in
     [[ -n "$url" ]] || { echo "passbolt: register_user for $email printed no setup address: $out" >&2; exit 1; }
     docker exec "$VERIFY_STUB" /tools/pbadmin setup "$email" "$url"
     echo "$email" ;;
-  create | create-raw | update | delete | list | delete-user)
+  create | create-raw | update | delete | list | delete-user | require-totp)
     docker exec "$VERIFY_STUB" /tools/pbadmin "$command" "$@" ;;
   *)
     echo "passbolt: unknown command $command; see the header of bin/passbolt" >&2

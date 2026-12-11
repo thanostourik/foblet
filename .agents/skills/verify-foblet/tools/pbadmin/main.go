@@ -2,7 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha1"
+	"encoding/base32"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -32,6 +36,7 @@ const (
   pbadmin delete <email> <id>
   pbadmin list <email>                     every item the account can read, as JSON
   pbadmin delete-user <email>              as the admin account
+  pbadmin require-totp <email>             the account must give a one-time code after each login from now on
   pbadmin enable-v5                        as the admin account: allow v5 items, encrypted with personal keys`
 )
 
@@ -125,6 +130,8 @@ func run(ctx context.Context, args []string) error {
 			listed = append(listed, map[string]string{"id": r.ID, "name": r.Name, "uri": r.URI, "type": r.ResourceTypeID})
 		}
 		return json.NewEncoder(os.Stdout).Encode(listed)
+	case command == "require-totp" && len(args) == 2:
+		return requireTOTP(ctx, email)
 	case command == "delete-user" && len(args) == 2:
 		client, err := loginAdmin(ctx)
 		if err != nil {
@@ -232,6 +239,38 @@ func enableV5(ctx context.Context) error {
 		return fmt.Errorf("metadata type settings: %w", err)
 	}
 	return nil
+}
+
+func requireTOTP(ctx context.Context, email string) error {
+	admin, err := loginAdmin(ctx)
+	if err != nil {
+		return err
+	}
+	// it asks only the accounts that set a provider up
+	if _, err := admin.DoCustomRequestV5(ctx, "POST", "/mfa/settings.json", map[string]any{"providers": []string{"totp"}}, nil); err != nil {
+		return fmt.Errorf("MFA settings of the organization: %w", err)
+	}
+	client, err := login(ctx, email)
+	if err != nil {
+		return err
+	}
+	secret := make([]byte, 20)
+	rand.Read(secret)
+	uri := "otpauth://totp/verify?secret=" + base32.StdEncoding.EncodeToString(secret) + "&issuer=verify-foblet"
+	setup := map[string]string{"otpProvisioningUri": uri, "totp": oneTimeCode(secret, time.Now())}
+	if _, err := client.DoCustomRequestV5(ctx, "POST", "/mfa/setup/totp.json", setup, nil); err != nil {
+		return fmt.Errorf("MFA setup of %s: %w", email, err)
+	}
+	return nil
+}
+
+// oneTimeCode is the TOTP of RFC 6238 with its defaults: SHA-1, 30 seconds, 6 digits.
+func oneTimeCode(secret []byte, at time.Time) string {
+	mac := hmac.New(sha1.New, secret)
+	binary.Write(mac, binary.BigEndian, at.Unix()/30)
+	sum := mac.Sum(nil)
+	start := sum[len(sum)-1] & 15
+	return fmt.Sprintf("%06d", binary.BigEndian.Uint32(sum[start:start+4])&0x7fffffff%1000000)
 }
 
 func createMetadataKey(ctx context.Context, client *api.Client) error {

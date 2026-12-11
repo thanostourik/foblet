@@ -29,9 +29,9 @@ admin() {
   printf '%s' "${out%$'\n'*}"
 }
 seed() {
-  docker exec -i "$VERIFY_STUB" sh -c "set -e; rm -rf '$1'; git init -q --bare -b main '$1'; t=\$(mktemp -d); git clone -q '$1' \$t 2> /dev/null;
+  docker exec -i "$VERIFY_STUB" sh -c "set -e; rm -rf '$1'; git init -q --bare -b main '$1'; t=\$(mktemp -d); git init -q -b main \$t;
     cd \$t; echo '# $2' > README.md; git add README.md; git -c user.name=verify -c user.email=verify@example.com commit -q -m 'first commit';
-    git push -q origin HEAD:main; rm -rf \$t; chown -R ${3:-root} '$1'"
+    git push -q '$1' HEAD:main; rm -rf \$t; chown -R ${3:-root} '$1'"
 }
 case $command in
   jira) admin PUT "/jira/${1:?usage: stub jira <host> <json>}" -H 'Content-Type: application/json' --data-binary "${2:?usage: stub jira <host> <json>}" ;;

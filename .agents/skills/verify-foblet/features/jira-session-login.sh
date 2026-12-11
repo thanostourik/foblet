@@ -13,8 +13,8 @@
 # expects: a login is tried again once the pause has passed (internal/forward/jira.go: login) -> Failed login pause
 # expects: a login that returns no session cookie, or only the xsrf token, is an error (internal/forward/jira.go: postLogin, internal/forward/jira.go: hasSessionCookie) -> No session cookie
 # expects: a session cookie the login also clears does not count (internal/forward/jira.go: postLogin, internal/forward/jira.go: cleared) -> No session cookie
-# expects: a request that waited while its entry changed is refused instead of logging in with the old password (internal/forward/jira.go: ensureSession) -> not driven: it needs a second request landing between two lookups of the first
-# expects: a request whose caller gave up while waiting for a login stops (internal/forward/jira.go: ensureSession) -> not driven: it needs a caller that cancels while another login holds the entry's lock
+# expects: a request that waited while its entry changed is refused instead of logging in with the old password (internal/forward/jira.go: ensureSession) -> Entry changed while waiting
+# expects: a request whose caller gave up while waiting for a login stops (internal/forward/jira.go: ensureSession) -> Caller gave up
 
 host=jira-session-login.example.com
 bad=jira-session-login-bad.example.com
@@ -24,8 +24,10 @@ xsrf=jira-session-login-xsrf.example.com
 cleared=jira-session-login-clr.example.com
 front=jira-session-login-front.example.com
 noentry=jira-session-login-noentry.example.com
+race=jira-session-login-race.example.com
+gaveup=jira-session-login-gaveup.example.com
 
-cleanup() { for h in "$host" "$bad" "$forbid" "$none" "$xsrf" "$cleared" "$front" "$noentry"; do stub forget "$h" || true; done; }
+cleanup() { for h in "$host" "$bad" "$forbid" "$none" "$xsrf" "$cleared" "$front" "$noentry" "$race" "$gaveup"; do stub forget "$h" || true; done; }
 j() { box dev foblet jira --url "https://$host" "$@"; }
 at() { local h=$1; shift; box dev foblet jira --url "https://$h" "$@"; }
 entry() { printf '%s\n' "$3" | box root foblet set "https://$1" --username "$2" --secret-file - > /dev/null; }
@@ -115,3 +117,44 @@ stub jira "$cleared" '{"users":{"verify-login-user":"verify-login-pass"},"loginM
 entry "$cleared" verify-login-user verify-login-pass
 if at "$cleared" api GET /rest/api/2/myself > "$EVIDENCE/cleared.txt" 2>&1; then exit 1; fi
 grep -q 'returned no session cookie' "$EVIDENCE/cleared.txt"
+
+step "Entry changed while waiting" "A request that waits for a login while its entry changes is refused, not logged in with the old password: Jira sees one failed login and no good one, and a later request logs in with the new password."
+stub jira "$race" '{"users":{"verify-login-user":"verify-login-new"},"loginLate":4000}'
+entry "$race" verify-login-user verify-login-old
+at "$race" api GET /rest/api/2/myself > "$EVIDENCE/race-a.txt" 2>&1 &
+pid_a=$!
+failed_one() { state "$race" | jq -e '.failed == 1' > /dev/null; }
+wait_for 10 failed_one
+box dev curl -v --unix-socket /run/foblet/api.sock "http://$race/rest/api/2/myself" -H "Foblet-Login: jira" -H "Foblet-Address: https://$race" > "$EVIDENCE/race-b.txt" 2> "$EVIDENCE/race-b.err" &
+pid_b=$!
+b_sent() { grep -q '^> GET ' "$EVIDENCE/race-b.err"; }
+wait_for 10 b_sent
+entry "$race" verify-login-user verify-login-new
+if wait "$pid_a"; then exit 1; fi
+wait "$pid_b" || true
+cat "$EVIDENCE/race-a.txt" "$EVIDENCE/race-b.txt"
+grep -q "rejected the login: check the entry for https://$race" "$EVIDENCE/race-a.txt"
+grep -q 'its entry changed, while this request waited' "$EVIDENCE/race-b.txt"
+state "$race" | jq -e '.failed == 1 and .logins == 0' > /dev/null
+stub jira "$race" '{"users":{"verify-login-user":"verify-login-new"},"loginLate":0}'
+at "$race" api GET /rest/api/2/myself | jq -e '.name == "verify-login-user"' > /dev/null
+state "$race" | jq -e '.logins == 1' > /dev/null
+
+step "Caller gave up" "A request whose caller gives up while another login holds the entry's lock stops without a login of its own: two spellings of the address share one lock and keep a session each."
+stub jira "$gaveup" '{"users":{"verify-login-user":"verify-login-pass"},"loginLate":4000}'
+entry "$gaveup/jira" verify-login-user verify-login-pass
+at "$gaveup/jira" api GET /rest/api/2/myself > "$EVIDENCE/gaveup-a.txt" 2>&1 &
+pid_a=$!
+one_login() { state "$gaveup" | jq -e '.logins == 1' > /dev/null; }
+wait_for 10 one_login
+rc=0
+box dev curl -sS --max-time 1 --unix-socket /run/foblet/api.sock "http://$gaveup/JIRA/rest/api/2/myself" -H "Foblet-Login: jira" -H "Foblet-Address: https://$gaveup/JIRA" > "$EVIDENCE/gaveup-b.txt" 2>&1 || rc=$?
+test "$rc" -eq 28
+wait "$pid_a"
+jq -e '.name == "verify-login-user"' "$EVIDENCE/gaveup-a.txt" > /dev/null
+stub jira-state "$gaveup" | jq -e '.logins == 1' > /dev/null
+at "$gaveup/jira" api GET /rest/api/2/myself | jq -e '.name == "verify-login-user"' > /dev/null
+stub jira-state "$gaveup" | jq -e '.logins == 1' > /dev/null
+stub jira "$gaveup" '{"users":{"verify-login-user":"verify-login-pass"},"loginLate":0}'
+at "$gaveup/JIRA" api GET /rest/api/2/myself | jq -e '.name == "verify-login-user"' > /dev/null
+stub jira-state "$gaveup" | jq -e '.logins == 2' > /dev/null

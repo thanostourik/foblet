@@ -51,7 +51,7 @@ case $command in
       ((SECONDS < deadline)) || { echo "box up: systemd in $name did not finish booting within 30 s (state: ${state:-none})" >&2; exit 1; }
       sleep 0.2
     done
-    docker exec "$name" update-ca-certificates > /dev/null 2>&1
+    out=$(docker exec "$name" update-ca-certificates 2>&1) || { echo "box up: update-ca-certificates in $name failed: $out" >&2; exit 1; }
     [[ -n "$bare" ]] || docker exec "$name" /opt/foblet/foblet install --user dev ;;
   root) as root "$@" ;;
   dev) as dev "$@" ;;
