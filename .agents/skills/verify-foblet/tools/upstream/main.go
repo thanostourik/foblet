@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/cgi"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -54,6 +55,8 @@ type jiraConfig struct {
 	Front      string            `json:"front"`
 	// LoginMode makes the session login fail the way Jira can: forbidden, xsrfonly or cleared
 	LoginMode string `json:"loginMode"`
+	// LoginLate is how many milliseconds after it took a session login the Jira answers it
+	LoginLate int `json:"loginLate"`
 	// ContentBase and SizeExtra let a recipe make attachment links point elsewhere or lie about their size
 	ContentBase string `json:"contentBase"`
 	SizeExtra   int    `json:"sizeExtra"`
@@ -420,7 +423,37 @@ func randomHex(n int) string {
 
 func now() string { return time.Now().UTC().Format(jiraTime) }
 
+var jiraSession = regexp.MustCompile(`^/rest/auth/(1|latest)/session$`)
+
+// late=<ms> on any Jira request, and loginLate of the host's config on a login, hold the answer back that long after
+// the Jira has handled the request. A path that starts with /jira, in any case, is the same Jira under a path.
 func (s *stub) jiraServe(w http.ResponseWriter, r *http.Request, host string, body []byte) {
+	if len(r.URL.Path) > 6 && strings.EqualFold(r.URL.Path[:6], "/jira/") {
+		under := *r.URL
+		under.Path, under.RawPath = r.URL.Path[5:], ""
+		r.URL = &under
+	}
+	late, _ := strconv.Atoi(r.URL.Query().Get("late"))
+	s.mu.Lock()
+	if h := s.jira[host]; h != nil && r.Method == http.MethodPost && jiraSession.MatchString(r.URL.Path) {
+		late = h.config.LoginLate
+	}
+	s.mu.Unlock()
+	if late <= 0 {
+		s.jiraAnswer(w, r, host, body)
+		return
+	}
+	held := httptest.NewRecorder()
+	s.jiraAnswer(held, r, host, body)
+	time.Sleep(time.Duration(late) * time.Millisecond)
+	for name, values := range held.Header() {
+		w.Header()[name] = values
+	}
+	w.WriteHeader(held.Code)
+	w.Write(held.Body.Bytes())
+}
+
+func (s *stub) jiraAnswer(w http.ResponseWriter, r *http.Request, host string, body []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	h := s.jira[host]
@@ -438,7 +471,7 @@ func (s *stub) jiraServe(w http.ResponseWriter, r *http.Request, host string, bo
 		}
 	}
 	path := r.URL.Path
-	if !h.cloud && regexp.MustCompile(`^/rest/auth/(1|latest)/session$`).MatchString(path) {
+	if !h.cloud && jiraSession.MatchString(path) {
 		h.session(w, r, body)
 		return
 	}

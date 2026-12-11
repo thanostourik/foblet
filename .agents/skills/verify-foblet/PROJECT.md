@@ -116,7 +116,10 @@ request: `stub requests <host>`.
   404), attachments (upload needs `X-Atlassian-Token: no-check`; download at `/secure/attachment/<id>/<name>`).
   Issue types: Task, Bug, Story. Fields other than summary, description, labels, resolution and `customfield_*` are
   refused with 400. `stub end-sessions <host>` ends every session, as Jira does. `/stub/redirect?to=<url>&status=<code>`
-  answers a redirect and `/stub/echo` echoes, both behind the login. It cannot: paginate search beyond `startAt`, check
+  answers a redirect and `/stub/echo` echoes, both behind the login. To hold an answer back after Jira has handled the
+  request: `late=<ms>` in any Jira request's query, or `"loginLate":<ms>` in the host's config for its session logins
+  (the login already shows in `stub jira-state` and `stub requests` meanwhile). The same Jira also answers under the
+  path `/jira`, in any case. It cannot: paginate search beyond `startAt`, check
   permissions per project, or send 1xx answers.
 - `<x>.atlassian.net`: Jira Cloud, the same API with Basic email:token on every request, users by `accountId`, search
   at `/rest/api/2/search/jql` with `nextPageToken`, attachments downloaded from `/rest/api/2/attachment/content/<id>`,
@@ -148,7 +151,7 @@ request: `stub requests <host>`.
   for this account.`
 - `vaultwarden user|org|member|remove-member|create|update|trash|change-password|delete-user ...` (header of
   `bin/vaultwarden`). `create` prints the item's id.
-- `passbolt user|create|update|delete|list|delete-user ...` (header of `bin/passbolt`). Make items before `pb-connect`,
+- `passbolt user|create|update|delete|list|delete-user|require-totp ...` (header of `bin/passbolt`). Make items before `pb-connect`,
   or wait for the next fetch (below).
 - `jira-entry <host> <user> <secret> [<front user>:<front password>]`: stub Jira plus the store entry, plus with a front
   login the entry `https://<host>/auth-gate` and the module `front-<first label of host>`.
@@ -217,6 +220,8 @@ request: `stub requests <host>`.
   secret that cannot be decrypted). Passbolt itself refuses a secret encrypted for another account and garbage armor.
 - Vaultwarden, like Bitwarden, leaves SSH key items out of the sync unless the client says it is version 2024.12.0 or
   later (`Bitwarden-Client-Version`); foblet says 2025.1.0. Its names (the account's `name`) take at most 50 characters.
+- After `passbolt require-totp <email>`, foblet's fetch and connect fail with `MFA callback is not defined`, and what it
+  fetched before stays listed.
 - A Vaultwarden owner cannot be deleted while it owns an organization: `vaultwarden delete-user` deletes its
   organizations first. Delete members before owners in `cleanup`.
 - Changing a Vaultwarden account's master password ends its access tokens (the next sync answers 401 `Invalid security
