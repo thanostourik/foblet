@@ -1,7 +1,7 @@
 # Connect foblet to a password manager it does not include with foblet connect command: a program only root can change is run as the foblet user and its entries are used; any other program, or a failing one, saves nothing.
 # touches: internal/cli/connect.go internal/source/command/command.go internal/source/source.go
 # covers: foblet connect command, foblet list, foblet status
-# expects: connect command connects foblet to a password manager it does not include, through a program that prints the entries (README.md: ## `sudo foblet connect command [--program <path>] [--secret-file <file>]`; README.md:   Connects foblet to a password manager it does not include, through a program that prints the entries. The program's calling convention is below, under [A password manager foblet does not include](#a-password-manager-foblet-does-not-include).; internal/cli/connect.go: connectCommand) -> Connect
+# expects: connect command connects foblet to a password manager it does not include, through a program that prints the entries (README.md: ## `sudo foblet connect command [--program <path>] [--secret-file <file>] [--replace]`; README.md:   Connects foblet to a password manager it does not include, through a program that prints the entries. The program's calling convention is below, under [A password manager foblet does not include](#a-password-manager-foblet-does-not-include).; internal/cli/connect.go: connectCommand) -> Connect
 # expects: only a program that root alone can change is accepted: root owns it and every folder above it, and nobody else may write to them (README.md:   `--program`: the program's full path, without `..`. Only a program that root alone can change is accepted: root must own it and every folder above it, and nobody else may write to them. foblet checks this again before each run.; internal/source/command/command.go: CheckProgram, internal/source/command/command.go: onlyRootChanges) -> Refuse programs others can change
 # expects: the program must be given by its full path, without .., and be an executable file (internal/source/command/command.go: CheckProgram) -> Refuse programs others can change
 # expects: a link to a program is followed, every link and folder on the way is checked, and the file checked is the one run (README.md:   `--program`: the program's full path, without `..`. Only a program that root alone can change is accepted: root must own it, every folder above it and every symbolic link on the way to it, and nobody else may write to them. foblet checks this again before each run, and runs the file it checked.; internal/source/command/command.go: CheckProgram) -> Refuse programs others can change, Connect through a link
@@ -18,6 +18,7 @@
 # expects: connect command with an extra word prints its usage, and connect with no kind lists it (internal/cli/connect.go: connect, internal/cli/connect.go: connectCommand) -> Refuse usage and non-root
 # expects: connect command refuses a user who is not root (internal/cli/connect.go: connectCommand) -> Refuse usage and non-root
 # expects: with no terminal and no --program, connect command says to give it, and on a terminal it asks for it (internal/cli/connect.go: connectCommand) -> Refuse usage and non-root, Ask on a terminal
+# expects: connect command, too, asks before replacing the connected source, and --replace replaces it without asking (README.md:   One source is connected at a time, so connecting replaces the source that is connected, of any kind. Before it asks for anything else, `connect` names that source and asks whether to replace it: anything but `y` or `yes` saves nothing. `--replace` replaces it without asking, and with no terminal `connect` refuses to replace a source without `--replace`. The same holds for `connect bitwarden` and `connect command`.; internal/cli/connect.go: connectCommand) -> Connect through a link, Ask on a terminal
 # expects: the program runs in a session of its own, so it cannot reach the terminal connect runs on (internal/source/command/command.go: Fetch) -> Ask on a terminal
 
 name=verify-entries-command-connect
@@ -55,8 +56,8 @@ box dev foblet status > "$EVIDENCE/status-before.txt"
 grep -q -x 'source     not connected' "$EVIDENCE/status-before.txt"
 
 step "Refuse usage and non-root" "connect with no kind lists connect command's usage; connect command with an extra word prints it; the configured user is refused; with no terminal and no --program, connect asks for --program."
-expect_fail '       sudo foblet connect command [--program <path>] [--secret-file <file>]' box root foblet connect
-expect_fail 'usage: sudo foblet connect command [--program <path>] [--secret-file <file>]' box root foblet connect command extra
+expect_fail '       sudo foblet connect command [--program <path>] [--secret-file <file>] [--replace]' box root foblet connect
+expect_fail 'usage: sudo foblet connect command [--program <path>] [--secret-file <file>] [--replace]' box root foblet connect command extra
 expect_fail '"foblet connect" changes the machine: run it with sudo' box dev foblet connect command --program "$program"
 expect_fail 'no terminal to ask on: give --program' box root foblet connect command
 no_source
@@ -124,12 +125,13 @@ wait_for 15 sh -c "box root journalctl -u foblet -o cat > '$EVIDENCE/journal.txt
 grep -q -x -F "command: args: list" "$EVIDENCE/journal.txt"
 grep -q -x -F "command: $want" "$EVIDENCE/journal.txt"
 
-step "Connect through a link" "A link that root owns, to the program, is accepted, and its path is the one saved."
-box root foblet connect command --program "/usr/local/bin/$name" 2> /dev/null | grep -q -x "Connected to the source program at /usr/local/bin/$name: it has 2 entries for this account."
+step "Connect through a link" "With --replace, a link that root owns, to the program, is accepted, and its path is the one saved."
+box root foblet connect command --program "/usr/local/bin/$name" --replace 2> /dev/null | grep -q -x "Connected to the source program at /usr/local/bin/$name: it has 2 entries for this account."
 box root cat /var/lib/foblet/source.json | jq -e --arg program "/usr/local/bin/$name" '.program == $program and (has("secret") | not)' > /dev/null
 
-step "Ask on a terminal" "On a terminal, connect command with no flags asks for the program's path and connects; the program cannot open that terminal."
-printf '%s\n' "$program" | box root script -qefc "foblet connect command" /dev/null > "$EVIDENCE/connect-tty.txt"
+step "Ask on a terminal" "On a terminal, connect command with no flags asks to replace the connected program, then for the program's path, and connects; the program cannot open that terminal."
+printf 'yes\n%s\n' "$program" | box root script -qefc "foblet connect command" /dev/null > "$EVIDENCE/connect-tty.txt"
+grep -q -F "foblet is connected to the source program at /usr/local/bin/$name. Connecting to the source program replaces it. Replace it? [y/N] " "$EVIDENCE/connect-tty.txt"
 grep -q -F 'Full path of the source program: ' "$EVIDENCE/connect-tty.txt"
 grep -q -F "Connected to the source program at $program: it has 2 entries for this account." "$EVIDENCE/connect-tty.txt"
 grep -q -F "command: tty: no" "$EVIDENCE/connect-tty.txt"
@@ -141,6 +143,6 @@ cat > /dev/null
 touch /var/cache/verify-$name/probe 2> /dev/null || { echo "verify cache is read-only" >&2; exit 1; }
 echo '{"items":[]}'
 SCRIPT
-expect_fail "the service cannot use it, though: the source program $program-cache failed: verify cache is read-only" connect "$program-cache"
+expect_fail "the service cannot use it, though: the source program $program-cache failed: verify cache is read-only" connect "$program-cache" --replace
 grep -q -x -F "Connected to the source program at $program-cache: it has 0 entries for this account." "$EVIDENCE/out.txt"
 box root cat /var/lib/foblet/source.json | jq -e --arg program "$program-cache" '.program == $program' > /dev/null

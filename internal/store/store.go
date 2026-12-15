@@ -229,6 +229,14 @@ func (s *Store) Source() ([]byte, error) {
 	return saved, nil
 }
 
+func (s *Store) HasSource() (bool, error) {
+	_, err := s.root.Stat(sourceFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *Store) SetSource(saved []byte) error {
 	return s.exclusive(func() error { return s.write(sourceFile, json.RawMessage(saved)) })
 }
