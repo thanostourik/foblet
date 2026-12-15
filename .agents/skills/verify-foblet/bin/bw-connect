@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# bw-connect <email>: connect the feature's box (BOX picks another) to the run's Vaultwarden account <email> (made with
-# "vaultwarden user") with "foblet connect bitwarden --url https://vault.example.com --client-id ...
-# --client-secret-file ... --password-file ...". Prints foblet's "Connected to Bitwarden ..." line.
+# bw-connect <email> [<flag>...]: connect the feature's box (BOX picks another) to the run's Vaultwarden account <email>
+# (made with "vaultwarden user") with "foblet connect bitwarden --url https://vault.example.com --client-id ...
+# --client-secret-file ... --password-file ...", plus the flags given, such as --replace. Prints foblet's "Connected to
+# Bitwarden ..." line.
 set -euo pipefail
 : "${VERIFY_SKILL:=$(cd "$(dirname "$0")/.." && pwd)}"
 source "$VERIFY_SKILL/bin/env.sh"
-email=${1:?usage: bw-connect <email>}
+email=${1:?usage: bw-connect <email> [<flag>...]}
+shift
 accounts=$VERIFY_RUN_DIR/data/vaultwarden
 "$VERIFY_SKILL/bin/box" put "$accounts/$email.client_secret" /root/bw-client-secret.txt
 "$VERIFY_SKILL/bin/box" put "$accounts/$email.password" /root/bw-password.txt
 "$VERIFY_SKILL/bin/box" root foblet connect bitwarden --url https://vault.example.com --client-id "$(cat "$accounts/$email.client_id")" \
-  --client-secret-file /root/bw-client-secret.txt --password-file /root/bw-password.txt
+  --client-secret-file /root/bw-client-secret.txt --password-file /root/bw-password.txt "$@"

@@ -25,11 +25,11 @@ const usage = `foblet lets programs use credentials without being able to read t
   sudo foblet set <address or name> [--username <name>] [--secret-file <file>] [--note-file <file>]
                                         save an entry in the store
   sudo foblet rm <address or name>      remove an entry from the store
-  sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]
+  sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>] [--replace]
                                         fetch entries from a Passbolt account
-  sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>]
+  sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>] [--replace]
                                         fetch entries from a Bitwarden or Vaultwarden account
-  sudo foblet connect command [--program <path>] [--secret-file <file>]
+  sudo foblet connect command [--program <path>] [--secret-file <file>] [--replace]
                                         fetch entries from a program of your own that prints them
   sudo foblet seal [--password-file <file>]
                                         seal the store with a password, typed after each boot

@@ -1,10 +1,12 @@
 # Connect foblet to a Passbolt account with foblet connect passbolt: a good login is saved in the store, a bad one saves nothing.
 # touches: internal/cli/connect.go internal/source/source.go internal/source/passbolt/passbolt.go internal/store/store.go
 # covers: foblet connect passbolt
-# expects: connect passbolt connects foblet to one Passbolt account (README.md: ## `sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]`) -> Connect account A
+# expects: connect passbolt connects foblet to one Passbolt account (README.md: ## `sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>] [--replace]`) -> Connect account A
 # expects: connect logs in once to check the server, key and passphrase, saves nothing when the login fails, and on a terminal asks for what was not given (README.md:   Connects foblet to one Passbolt account: the server's address, the account's private key (the recovery kit file that Passbolt gave you at setup), and the passphrase of that key. foblet logs in once to check them. If the login fails, nothing is saved. On a terminal it asks for what you did not give.; internal/cli/connect.go: connectPassbolt, internal/cli/connect.go: connectSource, internal/source/source.go: Open) -> Wrong passphrase saves nothing, Unreachable address saves nothing, Ask on a terminal
 # expects: connect saves the key and passphrase in the store so the service can log in after a reboot, and running it again connects to another account (README.md:   The key and passphrase are saved in the store, so the service can log in after a reboot. Run the command again to connect to another account or server.; internal/cli/connect.go: connectSource, internal/store/store.go: SetSource, internal/source/source.go: Open, internal/source/passbolt/passbolt.go: Open, internal/store/store.go: Source) -> Connect account A, Restart service, Connect account B, Failed login keeps account B
 # expects: connect saves the address without its trailing slash, the key as the file holds it, and the passphrase without its trailing line breaks (internal/cli/connect.go: connectPassbolt) -> Connect account A
+# expects: with Passbolt connected and no terminal, connect passbolt without --replace names the connected account's server and saves nothing (README.md:   One source is connected at a time, so connecting replaces the source that is connected, of any kind. Before it asks for anything else, `connect` names that source and asks whether to replace it: anything but `y` or `yes` saves nothing. `--replace` replaces it without asking, and with no terminal `connect` refuses to replace a source without `--replace`. The same holds for `connect bitwarden` and `connect command`.; internal/cli/connect.go: connectPassbolt) -> Failed login keeps account B
+# expects: on a terminal, connect passbolt asks before replacing the connected account, and the answer yes in any case replaces it (internal/cli/connect.go: confirmReplace) -> Ask on a terminal
 # expects: connect reloads the service so it uses the new connection at once (internal/cli/connect.go: connectSource, internal/cli/apply.go: reloadService) -> Connect account A, Connect account B
 # expects: connect prints how many items the account has, as 1 entry or N entries (internal/cli/connect.go: connectSource, internal/cli/status.go: entries, internal/source/source.go: Status) -> Connect account A, Connect account B
 # expects: connect with anything but exactly passbolt prints its usage (internal/cli/connect.go: connect, internal/cli/connect.go: connectKinds, internal/cli/connect.go: connectPassbolt) -> Refuse usage and non-root
@@ -52,7 +54,7 @@ grep -Eq 'source +not connected' "$EVIDENCE/status-before.txt"
 no_source
 
 step "Refuse usage and non-root" "connect with no kind, another kind or an extra word prints its usage; connect run by the configured user is refused with a hint to use sudo."
-expect_fail 'usage: sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]' box root foblet connect
+expect_fail 'usage: sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>] [--replace]' box root foblet connect
 expect_fail 'usage: sudo foblet connect passbolt' box root foblet connect jira
 expect_fail 'usage: sudo foblet connect passbolt' box root foblet connect passbolt extra
 expect_fail '"foblet connect" changes the machine: run it with sudo' box dev foblet connect passbolt --url "$url" --key-file /root/a.key --passphrase-file /root/a.pass
@@ -88,21 +90,24 @@ box root systemctl restart foblet
 wait_for 30 sh -c "box dev foblet status | grep -Eq 'passbolt +$url, 1 entry'"
 wait_for 15 sh -c "box dev foblet list | grep -q 'passbolt  verify-entries-connect-item'"
 
-step "Connect account B" "connect again with the key from standard input connects to the second account: it prints 0 entries, the source is replaced, and the service no longer lists account A's item."
-box root foblet connect passbolt --url "$url" --key-file - --passphrase-file /root/b.pass < "$accounts/$B.key" | tee "$EVIDENCE/connect-b.txt"
+step "Connect account B" "connect again with --replace and the key from standard input connects to the second account: it prints 0 entries, the source is replaced, and the service no longer lists account A's item."
+box root foblet connect passbolt --url "$url" --key-file - --passphrase-file /root/b.pass --replace < "$accounts/$B.key" | tee "$EVIDENCE/connect-b.txt"
 grep -q -x "Connected to Passbolt at $url: it has 0 entries for this account." "$EVIDENCE/connect-b.txt"
 box root cat /var/lib/foblet/source.json > "$EVIDENCE/source-b.json"
 jq -e --rawfile key "$accounts/$B.key" --arg pass "$(cat "$accounts/$B.pass")" '.key == $key and .passphrase == $pass' "$EVIDENCE/source-b.json" > /dev/null
 wait_for 15 sh -c "box dev foblet status | grep -Eq 'passbolt +$url, 0 entries'"
 wait_for 15 sh -c "! box dev foblet list | grep -q 'verify-entries-connect-item'"
 
-step "Failed login keeps account B" "A failed connect after a good one leaves the saved source as it was."
-expect_fail 'nothing was saved' box root foblet connect passbolt --url "$url" --key-file /root/a.key --passphrase-file /root/wrong.pass
+step "Failed login keeps account B" "With no terminal, connect without --replace is refused naming the connected Passbolt; a failed login with --replace after a good one leaves the saved source as it was."
+expect_fail "foblet is connected to Passbolt at $url, and connecting to Passbolt replaces it: give --replace to do that" box root foblet connect passbolt --url "$url" --key-file /root/a.key --passphrase-file /root/a.pass
+box root cat /var/lib/foblet/source.json | cmp - "$EVIDENCE/source-b.json"
+expect_fail 'nothing was saved: the saved Passbolt key or passphrase is not usable' box root foblet connect passbolt --url "$url" --key-file /root/a.key --passphrase-file /root/wrong.pass --replace
 box root cat /var/lib/foblet/source.json > "$EVIDENCE/source-after.json"
 cmp "$EVIDENCE/source-b.json" "$EVIDENCE/source-after.json"
 
-step "Ask on a terminal" "On a terminal, connect with no flags asks for the address, the key file and the hidden passphrase, then connects to account A."
-printf '%s\n%s\n%s\n' "$url" /root/a.key "$pass_a" | tty "foblet connect passbolt" > "$EVIDENCE/connect-tty.txt"
+step "Ask on a terminal" "On a terminal, connect with no flags asks to replace account B, then for the address, the key file and the hidden passphrase, then connects to account A."
+printf 'YES\n%s\n%s\n%s\n' "$url" /root/a.key "$pass_a" | tty "foblet connect passbolt" > "$EVIDENCE/connect-tty.txt"
+grep -q -F "foblet is connected to Passbolt at $url. Connecting to Passbolt replaces it. Replace it? [y/N] " "$EVIDENCE/connect-tty.txt"
 grep -q -F 'Passbolt address (https://...): ' "$EVIDENCE/connect-tty.txt"
 grep -q -F "File with the account's private key: " "$EVIDENCE/connect-tty.txt"
 grep -q -F 'Passphrase of that key: ' "$EVIDENCE/connect-tty.txt"

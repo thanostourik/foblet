@@ -26,9 +26,9 @@ import (
 )
 
 const (
-	passboltUsage  = "usage: sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]"
-	bitwardenUsage = "usage: sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>]"
-	commandUsage   = "usage: sudo foblet connect command [--program <path>] [--secret-file <file>]"
+	passboltUsage  = "usage: sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>] [--replace]"
+	bitwardenUsage = "usage: sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>] [--replace]"
+	commandUsage   = "usage: sudo foblet connect command [--program <path>] [--secret-file <file>] [--replace]"
 )
 
 var connectKinds = map[string]func([]string) error{
@@ -44,6 +44,46 @@ func connect(args []string) error {
 		}
 	}
 	return errors.New(passboltUsage + "\n" + strings.Replace(bitwardenUsage, "usage:", "      ", 1) + "\n" + strings.Replace(commandUsage, "usage:", "      ", 1))
+}
+
+func confirmReplace(replace bool, next string) error {
+	current, err := connectedSource()
+	if err != nil || current == "" || replace {
+		return err
+	}
+	if !onTerminal() {
+		return fmt.Errorf("foblet is connected to %s, and connecting to %s replaces it: give --replace to do that", current, next)
+	}
+	answer, err := ask(fmt.Sprintf("foblet is connected to %s. Connecting to %s replaces it. Replace it? [y/N] ", current, next))
+	if err != nil {
+		return err
+	}
+	if answer = strings.ToLower(answer); answer == "y" || answer == "yes" {
+		return nil
+	}
+	return fmt.Errorf("nothing was saved: foblet stays connected to %s", current)
+}
+
+func connectedSource() (string, error) {
+	opened, err := store.Open(config.StoreDir)
+	if err != nil {
+		return "", err
+	}
+	saved, err := opened.Source()
+	if errors.Is(err, store.ErrLocked) {
+		if has, err := opened.HasSource(); err != nil || !has {
+			return "", err
+		}
+		return "a source that the sealed store hides", nil
+	}
+	if err != nil || saved == nil {
+		return "", err
+	}
+	current, err := source.Open(saved)
+	if err != nil {
+		return "a source this version of foblet cannot read", nil
+	}
+	return current.Name + " at " + current.Status().Where, nil
 }
 
 func connectSource(settings any) error {
@@ -102,6 +142,7 @@ func connectPassbolt(args []string) error {
 	address := flags.String("url", "", "address of the Passbolt server")
 	keyFile := flags.String("key-file", "", "file that holds the account's private key")
 	passphraseFile := flags.String("passphrase-file", "", "file that holds the key's passphrase")
+	replace := flags.Bool("replace", false, "replace the connected source without asking")
 	rest, err := parse(flags, args)
 	if err != nil {
 		return err
@@ -110,6 +151,9 @@ func connectPassbolt(args []string) error {
 		return errors.New(passboltUsage)
 	}
 	if err := needRoot("connect"); err != nil {
+		return err
+	}
+	if err := confirmReplace(*replace, "Passbolt"); err != nil {
 		return err
 	}
 	if *keyFile == "-" && *passphraseFile == "-" {
@@ -157,6 +201,7 @@ func connectBitwarden(args []string) error {
 	clientID := flags.String("client-id", "", "client_id of the account's API key")
 	clientSecretFile := flags.String("client-secret-file", "", "file that holds the client_secret of the account's API key")
 	passwordFile := flags.String("password-file", "", "file that holds the account's master password")
+	replace := flags.Bool("replace", false, "replace the connected source without asking")
 	rest, err := parse(flags, args)
 	if err != nil {
 		return err
@@ -165,6 +210,9 @@ func connectBitwarden(args []string) error {
 		return errors.New(bitwardenUsage)
 	}
 	if err := needRoot("connect"); err != nil {
+		return err
+	}
+	if err := confirmReplace(*replace, "Bitwarden"); err != nil {
 		return err
 	}
 	if *clientSecretFile == "-" && *passwordFile == "-" {
@@ -210,6 +258,7 @@ func connectCommand(args []string) error {
 	flags := flag.NewFlagSet("connect", flag.ContinueOnError)
 	program := flags.String("program", "", "full path of the program, which root installed and only root can change")
 	secretFile := flags.String("secret-file", "", "file that holds a secret the program gets on standard input")
+	replace := flags.Bool("replace", false, "replace the connected source without asking")
 	rest, err := parse(flags, args)
 	if err != nil {
 		return err
@@ -218,6 +267,9 @@ func connectCommand(args []string) error {
 		return errors.New(commandUsage)
 	}
 	if err := needRoot("connect"); err != nil {
+		return err
+	}
+	if err := confirmReplace(*replace, "the source program"); err != nil {
 		return err
 	}
 	if *program == "" {

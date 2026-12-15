@@ -16,6 +16,7 @@
 # expects: unseal writes every file decrypted again and the service works after a start with nobody typing (README.md: ## `sudo foblet unseal [--password-file <file>]`; internal/store/seal.go: Unseal, internal/cli/seal.go: unseal) -> Unseal
 # expects: unlock of a store that is not sealed says so (internal/store/seal.go: Unlock) -> Unseal
 # expects: a locked store with no entry of its own is still reported as locked (internal/store/store.go: Keys) -> Locked with no entries
+# expects: connect while locked, with a source saved in the sealed store, says the store hides which source and needs --replace to replace it (internal/cli/connect.go: connectedSource, internal/store/store.go: HasSource) -> Locked with no entries
 # expects: connect while locked saves the source and says the service fetches from it after unlock (internal/cli/connect.go: connectSource) -> Locked with no entries
 # expects: unlock answers once the source has made its first fetch, so its items are listed right after (internal/service/service.go: waitForSource, internal/service/service.go: POST /unlock) -> Locked with no entries
 
@@ -151,7 +152,7 @@ works
 if box root foblet unlock --password-file /root/password.txt > "$EVIDENCE/unlock-unsealed.txt" 2>&1; then exit 1; fi
 grep -q 'the store is not sealed' "$EVIDENCE/unlock-unsealed.txt"
 
-step "Locked with no entries" "A sealed store with only a source and no entry of its own still reports locked after a restart; connect while locked says the source is used after unlock, and unlock answers once the source has fetched, so list shows its item at once."
+step "Locked with no entries" "A sealed store with only a source and no entry of its own still reports locked after a restart; connect while locked needs --replace for the source the sealed store hides, then says the source is used after unlock, and unlock answers once the source has fetched, so list shows its item at once."
 password verify-entries-seal-password
 box root foblet seal --password-file /root/password.txt > /dev/null
 box root foblet unlock --password-file /root/password.txt > /dev/null
@@ -159,7 +160,9 @@ for key in "https://$h-a.example.com" "https://$h-b.example.com" "https://$h-c.e
 box root systemctl restart foblet
 if box dev foblet status > "$EVIDENCE/status-locked-empty.txt" 2>&1; then echo "status passed while locked"; exit 1; fi
 grep -q -x 'store      PROBLEM: the store is sealed and foblet is locked: run "sudo foblet unlock"' "$EVIDENCE/status-locked-empty.txt"
-pb-connect "$email" | tee "$EVIDENCE/connect-locked.txt"
+if pb-connect "$email" > "$EVIDENCE/connect-locked-refused.txt" 2>&1 < /dev/null; then echo "connect replaced the hidden source without --replace"; exit 1; fi
+grep -q -F 'foblet is connected to a source that the sealed store hides, and connecting to Passbolt replaces it: give --replace to do that' "$EVIDENCE/connect-locked-refused.txt"
+pb-connect "$email" --replace | tee "$EVIDENCE/connect-locked.txt"
 grep -q -x 'foblet is locked: the service fetches from it after "sudo foblet unlock".' "$EVIDENCE/connect-locked.txt"
 box root sh -c 'cat /var/lib/foblet/source.json' | jq -e 'keys == ["sealed"]' > /dev/null
 box root foblet unlock --password-file /root/password.txt > /dev/null

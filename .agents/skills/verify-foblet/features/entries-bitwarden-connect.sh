@@ -1,7 +1,11 @@
 # Connect foblet to a Bitwarden or Vaultwarden account with foblet connect bitwarden: a good API key and master password are saved in the store, a bad one saves nothing.
 # touches: internal/cli/connect.go internal/source/bitwarden/bitwarden.go internal/source/bitwarden/crypto.go internal/source/source.go internal/cli/status.go
 # covers: foblet connect bitwarden
-# expects: connect bitwarden connects foblet to one Bitwarden account, in Bitwarden's cloud or on a server of your own such as Vaultwarden, and replaces the connected source, Passbolt too (README.md: ## `sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>]`; README.md:   Connects foblet to one Bitwarden account, in Bitwarden's cloud or on a server of your own, such as Vaultwarden. It replaces the connected source, Passbolt too.; internal/cli/connect.go: connectBitwarden) -> Connect account A, Replace Passbolt
+# expects: connect bitwarden connects foblet to one Bitwarden account, in Bitwarden's cloud or on a server of your own such as Vaultwarden, and replaces the connected source, Passbolt too, once confirmed (README.md: ## `sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>] [--replace]`; README.md:   Connects foblet to one Bitwarden account, in Bitwarden's cloud or on a server of your own, such as Vaultwarden. It replaces the connected source, Passbolt too, once you confirm it or give `--replace` (see `connect passbolt`).; internal/cli/connect.go: connectBitwarden) -> Connect account A, Replace Passbolt
+# expects: with a source connected and no terminal, connect bitwarden without --replace names that source, saves nothing and keeps it (README.md:   One source is connected at a time, so connecting replaces the source that is connected, of any kind. Before it asks for anything else, `connect` names that source and asks whether to replace it: anything but `y` or `yes` saves nothing. `--replace` replaces it without asking, and with no terminal `connect` refuses to replace a source without `--replace`. The same holds for `connect bitwarden` and `connect command`.; internal/cli/connect.go: confirmReplace, internal/cli/connect.go: connectedSource) -> Keep Passbolt
+# expects: on a terminal, connect bitwarden asks before replacing the connected source, and an answer other than y or yes saves nothing (internal/cli/connect.go: confirmReplace) -> Keep Passbolt
+# expects: on a terminal, the answer y replaces the connected source (internal/cli/connect.go: confirmReplace) -> Ask on a terminal
+# expects: --replace replaces the connected source without asking (internal/cli/connect.go: confirmReplace, internal/cli/connect.go: connectBitwarden) -> Connect account B, Replace Passbolt
 # expects: foblet logs in with the API key and decrypts the items with the master password, logs in once to check them, saves nothing when that fails, and on a terminal asks for what was not given (README.md:   foblet logs in once and decrypts the account's items to check them. If that fails, nothing is saved. If the service then cannot fetch with it, `connect` says so and exits with an error, and the account stays saved. On a terminal it asks for what you did not give.; internal/cli/connect.go: connectSource, internal/source/bitwarden/bitwarden.go: Fetch, internal/source/bitwarden/bitwarden.go: logIn) -> Wrong master password saves nothing, Wrong client secret saves nothing, Not a Bitwarden server saves nothing, Ask on a terminal
 # expects: a master password that does not decrypt the account key is named as such (internal/source/bitwarden/bitwarden.go: read, internal/source/bitwarden/crypto.go: decryptCBC) -> Wrong master password saves nothing
 # expects: a client secret the server refuses is a failed login with the server's message (internal/source/bitwarden/bitwarden.go: logIn, internal/source/bitwarden/bitwarden.go: errorMessage) -> Wrong client secret saves nothing
@@ -63,10 +67,10 @@ grep -q -x 'source     not connected' "$EVIDENCE/status-before.txt"
 no_source
 
 step "Refuse usage and non-root" "connect with no kind or an unknown kind prints the usage of both kinds; connect bitwarden with an extra word prints its own; connect bitwarden as the configured user is refused."
-expect_fail 'usage: sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]' box root foblet connect
-grep -q -F '       sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>]' "$EVIDENCE/out.txt"
+expect_fail 'usage: sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>] [--replace]' box root foblet connect
+grep -q -F '       sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>] [--replace]' "$EVIDENCE/out.txt"
 expect_fail 'sudo foblet connect bitwarden [--url <address>]' box root foblet connect vaultwarden
-expect_fail 'usage: sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>]' box root foblet connect bitwarden extra
+expect_fail 'usage: sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>] [--replace]' box root foblet connect bitwarden extra
 if grep -q passbolt "$EVIDENCE/out.txt"; then echo "connect bitwarden printed the Passbolt usage"; exit 1; fi
 expect_fail '"foblet connect" changes the machine: run it with sudo' box dev foblet connect bitwarden --url "$url" --client-id "$(id_a)" --client-secret-file /root/a.secret --password-file /root/a.password
 no_source
@@ -108,27 +112,40 @@ box root systemctl restart foblet
 wait_for 30 sh -c "box dev foblet status | grep -Eq '^bitwarden  $url, 1 entry'"
 wait_for 15 sh -c "box dev foblet list | grep -q 'bitwarden $h-item'"
 
-step "Connect account B" "connect with the kind after a flag and the client secret on standard input connects to the Argon2id account: it prints 0 entries, keeps the device id, and the service no longer lists account A's item."
-box root foblet connect --url "$url" bitwarden --client-id "$(cat "$accounts/$B.client_id")" --client-secret-file - --password-file /root/b.password < "$accounts/$B.client_secret" | tee "$EVIDENCE/connect-b.txt"
+step "Connect account B" "connect with the kind after a flag, --replace and the client secret on standard input connects to the Argon2id account: it prints 0 entries, keeps the device id, and the service no longer lists account A's item."
+box root foblet connect --url "$url" bitwarden --client-id "$(cat "$accounts/$B.client_id")" --client-secret-file - --password-file /root/b.password --replace < "$accounts/$B.client_secret" | tee "$EVIDENCE/connect-b.txt"
 grep -q -x "Connected to Bitwarden at $url: it has 0 entries for this account." "$EVIDENCE/connect-b.txt"
 box root cat /var/lib/foblet/source.json | jq -e --arg id "$(cat "$accounts/$B.client_id")" --arg device "$(jq -r .device "$EVIDENCE/source-a.json")" '.client_id == $id and .device == $device' > /dev/null
 wait_for 15 sh -c "box dev foblet status | grep -Eq '^bitwarden  $url, 0 entries'"
 wait_for 15 sh -c "! box dev foblet list | grep -q '$h-item'"
 
-step "Ask on a terminal" "On a terminal, connect bitwarden with no flags asks for the address, the client id, and the hidden client secret and master password, then connects to account A."
-printf '%s\n%s\n%s\n%s\n' "$url" "$(id_a)" "$(cat "$accounts/$A.client_secret")" "$(cat "$accounts/$A.password")" | tty "foblet connect bitwarden" > "$EVIDENCE/connect-tty.txt"
+step "Ask on a terminal" "On a terminal, connect bitwarden with no flags asks to replace the connected account B, then for the address, the client id, and the hidden client secret and master password, then connects to account A."
+printf 'y\n%s\n%s\n%s\n%s\n' "$url" "$(id_a)" "$(cat "$accounts/$A.client_secret")" "$(cat "$accounts/$A.password")" | tty "foblet connect bitwarden" > "$EVIDENCE/connect-tty.txt"
+grep -q -F "foblet is connected to Bitwarden at $url. Connecting to Bitwarden replaces it. Replace it? [y/N] " "$EVIDENCE/connect-tty.txt"
 grep -q -F 'Bitwarden address (https://vault.bitwarden.com, https://vault.bitwarden.eu or your own server): ' "$EVIDENCE/connect-tty.txt"
 grep -q -F "client_id of the account's API key: " "$EVIDENCE/connect-tty.txt"
 grep -q -F "client_secret of the account's API key: " "$EVIDENCE/connect-tty.txt"
 grep -q -F 'Master password: ' "$EVIDENCE/connect-tty.txt"
 grep -q -F "Connected to Bitwarden at $url: it has 1 entry for this account." "$EVIDENCE/connect-tty.txt"
 
-step "Replace Passbolt" "With Passbolt connected, connect bitwarden replaces it: status shows Bitwarden and list has no Passbolt item."
+step "Keep Passbolt" "With Passbolt connected, connect bitwarden with no terminal and no --replace is refused naming Passbolt, and on a terminal the answer n keeps Passbolt; the saved source and the Passbolt item stay."
 passbolt user "$P" > /dev/null
 passbolt create "$P" "{\"type\":\"v4\",\"name\":\"$h-passbolt\",\"uri\":\"https://$h-p.example.com\",\"username\":\"u\",\"password\":\"p\"}" > /dev/null
-pb-connect "$P" | grep -q 'Connected to Passbolt'
+pb-connect "$P" --replace | grep -q 'Connected to Passbolt'
 wait_for 15 sh -c "box dev foblet list | grep -q 'passbolt  $h-passbolt'"
-bw-connect "$A" | tee "$EVIDENCE/connect-replace.txt"
+box root cat /var/lib/foblet/source.json > "$EVIDENCE/source-passbolt.json"
+expect_fail "foblet is connected to Passbolt at https://passbolt.example.com, and connecting to Bitwarden replaces it: give --replace to do that" bw-connect "$A"
+cp "$EVIDENCE/out.txt" "$EVIDENCE/refuse-replace.txt"
+printf 'n\n' | tty "foblet connect bitwarden --url $url --client-id $(id_a) --client-secret-file /root/a.secret --password-file /root/a.password" > "$EVIDENCE/decline-replace.txt" 2>&1 || true
+grep -q -F "foblet is connected to Passbolt at https://passbolt.example.com. Connecting to Bitwarden replaces it. Replace it? [y/N] " "$EVIDENCE/decline-replace.txt"
+grep -q -F "nothing was saved: foblet stays connected to Passbolt at https://passbolt.example.com" "$EVIDENCE/decline-replace.txt"
+if grep -q 'Connected to Bitwarden' "$EVIDENCE/decline-replace.txt"; then echo "connect replaced Passbolt after the answer n"; exit 1; fi
+box root cat /var/lib/foblet/source.json | cmp - "$EVIDENCE/source-passbolt.json"
+box dev foblet status | grep -Eq '^passbolt +https://passbolt.example.com, 1 entry'
+box dev foblet list | grep -q "passbolt  $h-passbolt"
+
+step "Replace Passbolt" "With Passbolt connected, connect bitwarden --replace replaces it: status shows Bitwarden and list has no Passbolt item."
+bw-connect "$A" --replace | tee "$EVIDENCE/connect-replace.txt"
 grep -q -x "Connected to Bitwarden at $url: it has 1 entry for this account." "$EVIDENCE/connect-replace.txt"
 wait_for 15 sh -c "box dev foblet status | grep -Eq '^bitwarden  $url, 1 entry'"
 box dev foblet list > "$EVIDENCE/list-replace.txt"

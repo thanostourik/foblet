@@ -186,7 +186,7 @@ files you read from when you are done. The service uses a new or changed entry a
 Removes an entry from the store. If the connected source has an entry for the same address or
 name, that one is used from then on.
 
-### `sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>]`
+### `sudo foblet connect passbolt [--url <address>] [--key-file <file>] [--passphrase-file <file>] [--replace]`
 
 Connects foblet to one Passbolt account: the server's address, the account's private key (the
 recovery kit file that Passbolt gave you at setup), and the passphrase of that key. foblet logs in
@@ -201,10 +201,17 @@ sudo foblet connect passbolt --url https://passbolt.example.com --key-file /root
 The key and passphrase are saved in the store, so the service can log in after a reboot. Run the
 command again to connect to another account or server.
 
-### `sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>]`
+One source is connected at a time, so connecting replaces the source that is connected, of any
+kind. Before it asks for anything else, `connect` names that source and asks whether to replace it:
+anything but `y` or `yes` saves nothing. `--replace` replaces it without asking, and with no
+terminal `connect` refuses to replace a source without `--replace`. The same holds for
+`connect bitwarden` and `connect command`.
+
+### `sudo foblet connect bitwarden [--url <address>] [--client-id <id>] [--client-secret-file <file>] [--password-file <file>] [--replace]`
 
 Connects foblet to one Bitwarden account, in Bitwarden's cloud or on a server of your own, such as
-Vaultwarden. It replaces the connected source, Passbolt too.
+Vaultwarden. It replaces the connected source, Passbolt too, once you confirm it or give `--replace`
+(see `connect passbolt`).
 
 - `--url`: the address of the web vault. `https://vault.bitwarden.com` for Bitwarden's cloud,
   `https://vault.bitwarden.eu` for its European cloud, or your own server's address.
@@ -227,7 +234,7 @@ The API key and master password are saved in the store, so the service can log i
 reboot. Each machine shows as a device named `foblet` in the account's devices. On a machine with a
 sealed store, each `connect` adds a new one, because the command cannot read the device it saved.
 
-### `sudo foblet connect command [--program <path>] [--secret-file <file>]`
+### `sudo foblet connect command [--program <path>] [--secret-file <file>] [--replace]`
 
 Connects foblet to a password manager it does not include, through a program that prints the
 entries. The program's calling convention is below, under
