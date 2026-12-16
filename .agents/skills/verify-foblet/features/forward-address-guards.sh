@@ -17,9 +17,9 @@
 # expects: a backslash in a path counts as a slash, so a path with a backslash and ".." is refused (internal/forward/paths.go: PathSegments) -> Refuse dot-dot
 # expects: the parameters after a semicolon in a segment are not part of it, so "..;x" is a ".." segment (internal/forward/paths.go: PathSegments) -> Refuse dot-dot
 # expects: "." and empty segments are skipped, and a segment that only contains dots is no ".." (internal/forward/paths.go: PathSegments) -> Forward odd paths
-# expects: a program of the configured user can use the address for anything the service allows, with any method and path (README.md:   **Use is not limited.** A program of the configured user can use the key and the addresses for anything they allow. foblet stops reading, not use.) -> Use is not limited
-# expects: whoever becomes root reads everything foblet holds, so anything that makes a user root defeats foblet (README.md:   **Anything that makes a user root defeats foblet.** A user in the `docker` group of a normal Docker install can become root. Rootless Docker closes that.) -> Root reads the store
-# expects: a user from a directory service is found with id -u when the service starts (README.md:   **Users from a directory service** (LDAP and the like) are found with `id -u`, which must work when the service starts.) -> Directory service user
+# expects: a program of the configured user can use the address for anything the service allows, with any method and path (internal/address/address.go: New) -> Use is not limited
+# expects: whoever becomes root reads everything foblet holds, so anything that makes a user root defeats foblet (internal/store/store.go: Init) -> Root reads the store
+# expects: a user from a directory service is found with id -u when the service starts (internal/config/config.go: UserID) -> Directory service user
 
 host=verify-forward-address-guards.example.com
 local=http://127.0.0.1:7412

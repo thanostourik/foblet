@@ -1,10 +1,10 @@
 # Remove a custom module with foblet module rm, and list the official and custom modules with foblet module list.
 # touches: internal/cli/module.go internal/module/module.go
 # covers: foblet module rm, foblet module list
-# expects: rm removes a custom module (README.md: ## `sudo foblet module rm <name>`) -> Remove module
-# expects: rm removes the custom module with that name, and tells the running service (README.md:   Removes the custom module with that name, and tells the running service.; module.go: removeModule) -> Remove module
-# expects: module list prints each module (README.md: ## `foblet module list`) -> List modules
-# expects: list prints each official and custom module with what it does (README.md:   Prints each official and custom module with what it does.; module.go: listModules) -> Official only, List modules
+# expects: rm removes a custom module (internal/cli/module.go: removeModule) -> Remove module
+# expects: rm removes the custom module with that name, and tells the running service (module.go: removeModule) -> Remove module
+# expects: module list prints each module (internal/cli/module.go: listModules) -> List modules
+# expects: list prints each official and custom module with what it does (module.go: listModules) -> Official only, List modules
 # expects: list prints the official modules first, each with its summary (module.go: listModules) -> Official only, List modules
 # expects: list prints each custom module with its type, hosts and login entry, in the order of their names (module.go: listModules) -> List modules, After remove
 # expects: list refuses with the error when a module file cannot be read (module.go: listModules) -> List with a broken file

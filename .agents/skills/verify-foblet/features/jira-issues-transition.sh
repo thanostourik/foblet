@@ -1,7 +1,7 @@
 # List an issue's transitions and move it with foblet jira transition, by transition id, name or target status.
 # touches: internal/cli/jira.go
 # covers: foblet jira transition
-# expects: transition moves the issue by a transition or status name, and with no name lists its transitions (README.md:   | `transition <key> [<name>] [--field <id>=<value>]...` | moves the issue by a transition or status name; with no name, lists its transitions |) -> List transitions, Move by name, Move by id, Move by status
+# expects: transition moves the issue by a transition or status name, and with no name lists its transitions (internal/cli/jira.go: transition) -> List transitions, Move by name, Move by id, Move by status
 # expects: transition with no name lists each transition of the issue with its id, name and target status, as text or as JSON, and moves nothing (jira.go: transition, jira.go: print) -> List transitions
 # expects: a name is matched against the transition ids, names and target statuses, ignoring case, and the move says which status the issue reached (jira.go: transition, jira.go: print) -> Move by name, Move by id, Move by status
 # expects: with --json a move prints the key, the transition and the status (jira.go: transition, jira.go: print) -> Move by id

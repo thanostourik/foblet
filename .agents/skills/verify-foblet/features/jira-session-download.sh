@@ -1,7 +1,7 @@
 # Download the attachments of a Jira issue with foblet jira attachment download, all or by id or file name, never replacing a file.
 # touches: internal/cli/jira.go
 # covers: foblet jira attachment download
-# expects: download saves all attachments, or the ones named, into the current folder or --to, and an existing file is never replaced (README.md:   | `attachment download <key> [<id or file name>...] [--to <folder>]` | all attachments, or the ones named, into the current folder; an existing file is never replaced |) -> Download by id, Keep existing file, Download all, Download named
+# expects: download saves all attachments, or the ones named, into the current folder or --to, and an existing file is never replaced (internal/cli/jira.go: download) -> Download by id, Keep existing file, Download all, Download named
 # expects: download with no names saves every attachment into the current folder and says saved <path> (<n> bytes) for each (internal/cli/jira.go: download) -> Download all
 # expects: download prints what it saved as JSON with --json (internal/cli/jira.go: download) -> Download by id
 # expects: a name that is an id picks that attachment, else the file name picks it, and an attachment named twice is saved once (internal/cli/jira.go: download) -> Download named

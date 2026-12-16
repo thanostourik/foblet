@@ -1,15 +1,15 @@
 # Save entries with foblet set from a terminal or from files, in every way its arguments and files can be given.
 # touches: internal/cli/entries.go
 # covers: foblet set
-# expects: on a terminal set asks for the username and the secret it was not given (README.md:   Saves an entry in the store. On a terminal it asks for what you did not give:; internal/cli/entries.go: set) -> Ask on a terminal
+# expects: on a terminal set asks for the username and the secret it was not given (internal/cli/entries.go: set) -> Ask on a terminal
 # expects: set asks for the username only when --username was not given (internal/cli/entries.go: set) -> Ask only for the secret
 # expects: set does not ask when --secret-file is given, even on a terminal (internal/cli/entries.go: set) -> Ask only for the secret
-# expects: with no terminal set saves what --username, --secret-file and --note-file give (README.md:   With no terminal:) -> No terminal
-# expects: line breaks at the end of the secret file are dropped, other spaces kept (README.md:   Line breaks at the end of the secret file are dropped. The note is for text that does not fit on a line. An SSH key is saved with the private key file as the note and the key's passphrase as the secret:; internal/cli/entries.go: set) -> No terminal
-# expects: the note keeps its line breaks and holds text that does not fit on a line (README.md:   Line breaks at the end of the secret file are dropped. The note is for text that does not fit on a line. An SSH key is saved with the private key file as the note and the key's passphrase as the secret:; internal/cli/entries.go: set) -> Note from standard input
-# expects: an SSH key is saved with the private key file as the note and its passphrase as the secret (README.md:   Line breaks at the end of the secret file are dropped. The note is for text that does not fit on a line. An SSH key is saved with the private key file as the note and the key's passphrase as the secret:; internal/cli/entries.go: set) -> SSH key entry
-# expects: a key with no passphrase is saved by leaving --secret-file out and pressing Enter at the prompts (README.md:   For a key with no passphrase, leave `--secret-file` out and press Enter at the prompts. Delete the files you read from when you are done. The service uses a new or changed entry at once.; internal/cli/entries.go: set) -> Enter at the prompts
-# expects: the service uses a new or changed entry at once (README.md:   For a key with no passphrase, leave `--secret-file` out and press Enter at the prompts. Delete the files you read from when you are done. The service uses a new or changed entry at once.) -> No terminal, SSH key entry, Change entry
+# expects: with no terminal set saves what --username, --secret-file and --note-file give (internal/cli/entries.go: set) -> No terminal
+# expects: line breaks at the end of the secret file are dropped, other spaces kept (internal/cli/entries.go: set) -> No terminal
+# expects: the note keeps its line breaks and holds text that does not fit on a line (internal/cli/entries.go: set) -> Note from standard input
+# expects: an SSH key is saved with the private key file as the note and its passphrase as the secret (internal/cli/entries.go: set) -> SSH key entry
+# expects: a key with no passphrase is saved by leaving --secret-file out and pressing Enter at the prompts (internal/cli/entries.go: set) -> Enter at the prompts
+# expects: the service uses a new or changed entry at once (internal/cli/entries.go: set, internal/service/service.go: lookup) -> No terminal, SSH key entry, Change entry
 # expects: set with nothing to save, on a terminal or not, refuses and saves nothing (internal/cli/entries.go: set) -> Nothing to save
 # expects: set with no key or more than one key prints its usage (internal/cli/entries.go: set) -> Usage
 # expects: set refuses a secret file and a note file that are both "-" (internal/cli/entries.go: set) -> Refuse standard input twice

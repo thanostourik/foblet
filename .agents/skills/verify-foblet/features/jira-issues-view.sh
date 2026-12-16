@@ -1,8 +1,8 @@
 # Read one issue with foblet jira view, in plain text or as JSON, on a self-hosted Jira and on Jira Cloud.
 # touches: internal/cli/jira.go
 # covers: foblet jira view
-# expects: view prints plain text, one issue with its fields, links, subtasks, attachments, description and comments (README.md:   Output is plain text, or JSON with `--json`. The JSON has the same fields for both kinds of Jira; `view --json` adds every other field Jira sent, when it is not null, under `fields`.) -> View as text
-# expects: view --json has the same fields for both kinds of Jira, and adds every other field Jira sent, when it is not null, under fields (README.md:   Output is plain text, or JSON with `--json`. The JSON has the same fields for both kinds of Jira; `view --json` adds every other field Jira sent, when it is not null, under `fields`.; internal/cli/jira.go: view, internal/cli/jira.go: print) -> View as JSON, View on Cloud
+# expects: view prints plain text, one issue with its fields, links, subtasks, attachments, description and comments (internal/cli/jira.go: view) -> View as text
+# expects: view --json has the same fields for both kinds of Jira, and adds every other field Jira sent, when it is not null, under fields (internal/cli/jira.go: view, internal/cli/jira.go: print) -> View as JSON, View on Cloud
 # expects: a view line has the key, summary, status, type, priority and assignee of the issue (internal/cli/jira.go: lineOf, internal/cli/jira.go: named) -> View as text, View as JSON
 # expects: an assignee, reporter or comment author shows as "name (id)", a Cloud one with its account id, and "-" when there is none (internal/cli/jira.go: userOf, internal/cli/jira.go: String) -> View as text, View on Cloud, View bare issue
 # expects: the times are shown as RFC 3339 (internal/cli/jira.go: when, internal/cli/jira.go: whenText) -> View as text, View as JSON

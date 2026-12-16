@@ -1,21 +1,21 @@
 # Use Bitwarden items, the account's own and those of a collection it can only read, as a login, a front login, a Jira Cloud login and SSH keys.
 # touches: internal/source/bitwarden/bitwarden.go internal/source/bitwarden/crypto.go
 # covers: api.sock request, foblet jira api, foblet module add, foblet apply, ssh-agent List, foblet list, foblet status
-# expects: foblet reads every item the account can see, its own and those of its organizations through the collections it can open (README.md:   foblet reads every item the connected account can see: its own, and those of the organizations it belongs to, through the collections it can open. Items in the trash or the archive are left out.; internal/source/bitwarden/bitwarden.go: read, internal/source/bitwarden/bitwarden.go: organizationKey, internal/source/bitwarden/crypto.go: decryptRSA, internal/source/bitwarden/crypto.go: privateKey) -> Make items, Front login item
-# expects: items in the trash or the archive are left out (README.md:   foblet reads every item the connected account can see: its own, and those of the organizations it belongs to, through the collections it can open. Items in the trash or the archive are left out.; internal/source/bitwarden/bitwarden.go: read) -> Left out
-# expects: an address matches the login that has it as one of its URIs, whatever the case and the slash at the end (README.md:   | an address, such as `https://jira.example.com` | the login that has this address as one of its URIs. Upper and lower case and a slash at the end do not matter. |; internal/source/bitwarden/bitwarden.go: readItem) -> Login item
-# expects: a name matches the item with this name, whatever the case (README.md:   | a name, such as `ssh-key` | the item with this name. Upper and lower case do not matter. |) -> SSH key items
-# expects: a login gives its username, password and notes (README.md:   | Login | Username | Password | Notes |; internal/source/bitwarden/bitwarden.go: readItem) -> Login item
-# expects: a secure note gives its notes as the note (README.md:   | Secure note | | | Notes |; internal/source/bitwarden/bitwarden.go: readItem) -> SSH key items
-# expects: an SSH key item gives its private key as the note (README.md:   | SSH key | | | the private key |; internal/source/bitwarden/bitwarden.go: readItem) -> SSH key items
-# expects: cards and identities are not used (README.md:   Cards and identities are not used. So in Bitwarden:; internal/source/bitwarden/bitwarden.go: read) -> Left out
-# expects: a login, a front login or Jira Cloud is a login whose URI is the address (README.md:   **A login, a front login or Jira Cloud** is a login whose URI is the address, as for Passbolt.) -> Login item, Front login item, Jira Cloud item
-# expects: the SSH key is an SSH key item or a secure note named in [ssh] keys (README.md:   **The SSH key** is an item named `ssh-key` (or whatever name is in `[ssh] keys`): an SSH key item, or a secure note whose notes hold the whole private key file. Bitwarden's SSH keys have no passphrase.) -> SSH key items
+# expects: foblet reads every item the account can see, its own and those of its organizations through the collections it can open (internal/source/bitwarden/bitwarden.go: read, internal/source/bitwarden/bitwarden.go: organizationKey, internal/source/bitwarden/crypto.go: decryptRSA, internal/source/bitwarden/crypto.go: privateKey) -> Make items, Front login item
+# expects: items in the trash or the archive are left out (internal/source/bitwarden/bitwarden.go: read) -> Left out
+# expects: an address matches the login that has it as one of its URIs, whatever the case and the slash at the end (internal/source/bitwarden/bitwarden.go: readItem) -> Login item
+# expects: a name matches the item with this name, whatever the case (internal/source/source.go: matches) -> SSH key items
+# expects: a login gives its username, password and notes (internal/source/bitwarden/bitwarden.go: readItem) -> Login item
+# expects: a secure note gives its notes as the note (internal/source/bitwarden/bitwarden.go: readItem) -> SSH key items
+# expects: an SSH key item gives its private key as the note (internal/source/bitwarden/bitwarden.go: readItem) -> SSH key items
+# expects: cards and identities are not used (internal/source/bitwarden/bitwarden.go: read) -> Left out
+# expects: a login, a front login or Jira Cloud is a login whose URI is the address (internal/source/source.go: matches, internal/source/bitwarden/bitwarden.go: readItem) -> Login item, Front login item, Jira Cloud item
+# expects: the SSH key is an SSH key item or a secure note named in [ssh] keys (internal/source/bitwarden/bitwarden.go: readItem) -> SSH key items
 # expects: an item with a key of its own is decrypted with that key (internal/source/bitwarden/bitwarden.go: readItem, internal/source/bitwarden/crypto.go: symmetricKey) -> Front login item
 # expects: an address whose checksum does not match is left out of the item (internal/source/bitwarden/bitwarden.go: readItem, internal/source/bitwarden/bitwarden.go: uriChecksum) -> Checksum mismatch
 # expects: a field encrypted without its integrity check, under a key that has one, is unreadable (internal/source/bitwarden/crypto.go: decrypt) -> Unsigned item
-# expects: an item foblet cannot decrypt is left out and status counts it (README.md:   If two items match the same address or name, foblet uses neither and `foblet status` says so. An item that foblet cannot decrypt is left out, and `foblet status` counts it.; internal/source/bitwarden/bitwarden.go: read) -> Unreadable item
-# expects: two items for one address are both left unused and status says so (README.md:   If two items match the same address or name, foblet uses neither and `foblet status` says so. An item that foblet cannot decrypt is left out, and `foblet status` counts it.; internal/source/source.go: Find) -> Two items match
+# expects: an item foblet cannot decrypt is left out and status counts it (internal/source/bitwarden/bitwarden.go: read) -> Unreadable item
+# expects: two items for one address are both left unused and status says so (internal/source/source.go: Find) -> Two items match
 # expects: a lookup found in Bitwarden says it was loaded from bitwarden (internal/service/service.go: lookup) -> Front login item, SSH key items
 
 t=$(date +%s)

@@ -21,9 +21,9 @@
 # expects: an upload with Expect: 100-continue that the service refuses before reading it is answered with the refusal, and the caller is never told to send the body (internal/forward/relay.go: outgoing) -> Refused upload
 # expects: a login split over two reads of the answer is still blanked out (internal/forward/hide.go: Read, ready) -> Hide split login
 # expects: an answer's end that only looks like the start of the login is passed on at the end of the answer (internal/forward/hide.go: Read, ready) -> Keep a login-like end
-# expects: a login of fewer than 8 characters is not blanked out (internal/forward/hide.go: hidden; README.md:   **A login is only blanked out of an answer when it comes back exactly as it was sent,** and only if the secret has 8 characters or more. A service that sends it back in another form, for example inside a longer encoded text, gives it away.) -> Short login
-# expects: a login that comes back in another form, inside a longer encoded text, is not blanked out (README.md:   **A login is only blanked out of an answer when it comes back exactly as it was sent,** and only if the secret has 8 characters or more. A service that sends it back in another form, for example inside a longer encoded text, gives it away.) -> Another form
-# expects: Git LFS gets the login blanked out of the answer, so the download that follows is refused (README.md:   **Git LFS does not work through a `git = true` address.** The git server answers an LFS request with the login, for the program to use at the server's real address. foblet blanks it out, so the download that follows is refused.) -> Git LFS
+# expects: a login of fewer than 8 characters is not blanked out (internal/forward/hide.go: hidden) -> Short login
+# expects: a login that comes back in another form, inside a longer encoded text, is not blanked out (internal/forward/hide.go: blank) -> Another form
+# expects: Git LFS gets the login blanked out of the answer, so the download that follows is refused (internal/forward/hide.go: HideSecrets) -> Git LFS
 # expects: the login is blanked out of an error that quotes it (internal/forward/hide.go: HideInError, Error) -> Hide login in error
 # expects: the login is blanked out of an error of reading the answer, such as a broken trailer line, which foblet logs (internal/forward/hide.go: Read, internal/forward/relay.go: relay) -> Hide login in read error
 

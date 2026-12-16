@@ -1,20 +1,20 @@
 # Install a custom front-login module file with foblet module add, and have the running service read it.
 # touches: internal/cli/module.go internal/module/module.go
 # covers: foblet module add
-# expects: a module file is installed into /etc/foblet/modules (README.md: ## `sudo foblet module add <file>`) -> Add module
-# expects: add installs the file as <name>.toml in /etc/foblet/modules/ and tells the running service to read it (README.md:   Installs a custom module file into `/etc/foblet/modules/` and tells the running service to read it. The file is named `<name>.toml`, and its name is the module's name, which can't be the name of an official module. Today a module file describes one thing, a front login: a sign-in in front of some services, such as a company's sign-in proxy, that takes a username and password of its own with every request.; internal/cli/module.go: addModule, internal/module/module.go: Path) -> Add module
+# expects: a module file is installed into /etc/foblet/modules (internal/cli/module.go: addModule) -> Add module
+# expects: add installs the file as <name>.toml in /etc/foblet/modules/ and tells the running service to read it (internal/cli/module.go: addModule, internal/module/module.go: Path) -> Add module
 # expects: a module file's name is the module's name, which is taken from the file's own name wherever the file is (internal/module/module.go: NameOf) -> Add module
 # expects: a file not named <name>.toml, or with upper case letters or other characters in the name, is refused (internal/module/module.go: NameOf, internal/module/module.go: ValidName) -> Refuse bad file names
 # expects: a name of lower case letters, digits, - and _ is accepted (internal/module/module.go: ValidName) -> Accept odd names
-# expects: the name of an official module is refused (README.md:   Installs a custom module file into `/etc/foblet/modules/` and tells the running service to read it. The file is named `<name>.toml`, and its name is the module's name, which can't be the name of an official module. Today a module file describes one thing, a front login: a sign-in in front of some services, such as a company's sign-in proxy, that takes a username and password of its own with every request.; internal/cli/module.go: addModule, internal/module/module.go: IsOfficial) -> Refuse bad file names
+# expects: the name of an official module is refused (internal/cli/module.go: addModule, internal/module/module.go: IsOfficial) -> Refuse bad file names
 # expects: add refuses a user who is not root (internal/cli/module.go: addModule) -> Refuse bad calls
 # expects: add of a file that cannot be read says so and installs nothing (internal/cli/module.go: addModule) -> Refuse bad calls
 # expects: module with no word prints the usage (internal/cli/module.go: modules) -> Refuse bad calls
 # expects: add with no file or with two files prints the usage (internal/cli/module.go: modules) -> Refuse bad calls
 # expects: add makes the modules folder readable by the service whatever umask root has (internal/cli/module.go: addModule) -> Add module
-# expects: the front login takes the request's Authorization header, so a login that needs it on a front host is refused (README.md:   The front login takes the request's `Authorization` header, so a service behind it must log in another way, for example with a session cookie. foblet refuses a request that would need the header twice. Running the command again with the same file changes nothing. To change a module, edit the file and add it again.) -> Refuse the header twice
-# expects: running add again with the same file changes nothing (README.md:   The front login takes the request's `Authorization` header, so a service behind it must log in another way, for example with a session cookie. foblet refuses a request that would need the header twice. Running the command again with the same file changes nothing. To change a module, edit the file and add it again.) -> Add again
-# expects: to change a module, the edited file is added again and the service reads the change (README.md:   The front login takes the request's `Authorization` header, so a service behind it must log in another way, for example with a session cookie. foblet refuses a request that would need the header twice. Running the command again with the same file changes nothing. To change a module, edit the file and add it again.; internal/cli/module.go: addModule) -> Edit and add again
+# expects: the front login takes the request's Authorization header, so a login that needs it on a front host is refused (internal/api/api.go: route) -> Refuse the header twice
+# expects: running add again with the same file changes nothing (internal/cli/module.go: addModule) -> Add again
+# expects: to change a module, the edited file is added again and the service reads the change (internal/cli/module.go: addModule) -> Edit and add again
 
 p=verify-module-add
 dir=/etc/foblet/modules

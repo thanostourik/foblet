@@ -1,11 +1,11 @@
 # Set up foblet through its config file, which apply reads, and which foblet refuses when it is wrong.
 # touches: internal/config/config.go
-# expects: the config file holds the user, the SSH keys and the addresses (README.md: ## The config file) -> Start box, Use the user, Use keys
-# expects: the config file is written by root and readable by everyone, and holds no secret (README.md:   `/etc/foblet/foblet.toml` is written by root and readable by everyone. It holds no secret.) -> Start box
-# expects: user is the Linux user who may use the signer, the service socket and the local addresses (README.md:   `user`: the Linux user who may use the signer, the service socket and the local addresses.) -> Use the user, Use keys
-# expects: [ssh] keys names the entries that hold SSH keys, and an empty list does not use the signer (README.md:   `[ssh] keys`: the names of the entries that hold SSH keys. Leave the list empty to not use the signer.) -> Use keys, No keys
-# expects: [ssh] sign_commits true makes git sign every commit, and without it git signs when asked with -S (README.md:   `[ssh] sign_commits`: `true` makes git sign every commit of every repo on the machine. Without it, git is still set up to sign with the first key when asked (`git commit -S`).) -> Use keys, Sign every commit
-# expects: after every change to the file apply must be run, as the service keeps the old config until then (README.md:   After every change to the file, run `sudo foblet apply`.) -> Use the user
+# expects: the config file holds the user, the SSH keys and the addresses (internal/config/config.go: Load, internal/config/config.go: validate) -> Start box, Use the user, Use keys
+# expects: the config file is written by root and readable by everyone, and holds no secret (internal/cli/install.go: install, internal/cli/install.go: writeFile) -> Start box
+# expects: user is the Linux user who may use the signer, the service socket and the local addresses (internal/config/config.go: validate, internal/api/api.go: ServeHTTP) -> Use the user, Use keys
+# expects: [ssh] keys names the entries that hold SSH keys, and an empty list does not use the signer (internal/cli/apply.go: apply) -> Use keys, No keys
+# expects: [ssh] sign_commits true makes git sign every commit, and without it git signs when asked with -S (internal/cli/apply.go: writeGitConfig) -> Use keys, Sign every commit
+# expects: after every change to the file apply must be run, as the service keeps the old config until then (internal/cli/apply.go: apply, internal/cli/apply.go: reloadService) -> Use the user
 # expects: a config file without a user is refused (internal/config/config.go: validate) -> Refuse bad users
 # expects: a user that does not exist on the machine is refused (internal/config/config.go: validate, UserID) -> Refuse bad users
 # expects: a user known to the machine's directory service, not in /etc/passwd, is accepted (internal/config/config.go: UserID) -> Directory user

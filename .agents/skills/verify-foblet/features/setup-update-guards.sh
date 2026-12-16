@@ -1,12 +1,12 @@
 # Check the version of foblet and run foblet update, which refuses wrong calls and never installs a release that is not newer.
 # touches: internal/cli/update.go
 # covers: foblet update, foblet version
-# expects: a build of your own says dev as its version, and update replaces it with the latest release (README.md:   A build of your own says `dev` as its version, and `sudo foblet update` replaces it with the latest release.) -> Start box, Replace dev
-# expects: update asks for the latest release and installs it, as the update command of the README (README.md: ## `sudo foblet update`) -> Replace dev
-# expects: update asks GitHub for the latest release, and installs it only when it is newer than the installed foblet (README.md:   Asks GitHub for the latest release. When it is newer than the installed foblet, it downloads `SHA256SUMS`, `SHA256SUMS.sig` and the program for this machine, and checks, in this order:) -> Replace dev, Newer than a candidate, Numbers compare as numbers
-# expects: nothing updates foblet by itself (README.md:   Nothing updates foblet by itself. Run this by hand when you want a new version.) -> Start box
-# expects: version is a command of foblet (README.md: ## `foblet version`) -> Start box
-# expects: version prints the version of this foblet, such as v0.1.0, or dev for a build of your own (README.md:   Prints the version of this foblet, such as `v0.1.0`, or `dev` for a build of your own.; internal/cli/update.go: showVersion) -> Start box, Replace dev
+# expects: a build of your own says dev as its version, and update replaces it with the latest release (internal/cli/update.go: showVersion, internal/cli/update.go: update) -> Start box, Replace dev
+# expects: update asks for the latest release and installs it, as the update command of the README (internal/cli/update.go: update) -> Replace dev
+# expects: update asks GitHub for the latest release, and installs it only when it is newer than the installed foblet (internal/cli/update.go: update, internal/cli/update.go: latestRelease, internal/cli/update.go: fetchProgram) -> Replace dev, Newer than a candidate, Numbers compare as numbers
+# expects: nothing updates foblet by itself (internal/cli/update.go: update) -> Start box
+# expects: version is a command of foblet (internal/cli/update.go: showVersion) -> Start box
+# expects: version prints the version of this foblet, such as v0.1.0, or dev for a build of your own (internal/cli/update.go: showVersion) -> Start box, Replace dev
 # expects: version with an argument prints its usage (internal/cli/update.go: showVersion) -> Start box
 # expects: update with an argument prints its usage (internal/cli/update.go: update) -> Refuse bad calls
 # expects: update refuses a user who is not root (internal/cli/update.go: update) -> Refuse bad calls

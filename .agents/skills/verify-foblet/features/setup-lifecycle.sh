@@ -1,11 +1,11 @@
 # Set foblet up in the README's order (install, credentials, config, apply, status), then remove it by hand.
 # touches: internal/cli/apply.go internal/cli/install.go
 # covers: foblet apply, foblet install
-# expects: foblet is set up in this order (README.md:   Then set it up in this order:) -> Install, Give credentials, Edit config, Apply, Check status
-# expects: foblet gets its credentials with foblet set for each entry (README.md:   Give foblet its credentials: `sudo foblet connect passbolt` or `sudo foblet connect bitwarden`, or `sudo foblet set` for each entry.) -> Give credentials
-# expects: the config file at /etc/foblet/foblet.toml is edited, and only apply makes the machine follow it (README.md:   Edit `/etc/foblet/foblet.toml` (next section).) -> Edit config, Apply
-# expects: apply wires the machine to the config (README.md:   Run `sudo foblet apply`.) -> Apply
-# expects: foblet status shows the user, the store and the configured address (README.md:   Check with `foblet status`.) -> Check status
+# expects: foblet is set up in this order (internal/cli/install.go: install, internal/cli/apply.go: apply) -> Install, Give credentials, Edit config, Apply, Check status
+# expects: foblet gets its credentials with foblet set for each entry (internal/cli/entries.go: set, internal/cli/connect.go: connect) -> Give credentials
+# expects: the config file at /etc/foblet/foblet.toml is edited, and only apply makes the machine follow it (internal/cli/apply.go: apply) -> Edit config, Apply
+# expects: apply wires the machine to the config (internal/cli/apply.go: apply) -> Apply
+# expects: foblet status shows the user, the store and the configured address (internal/cli/status.go: status) -> Check status
 # expects: the removal commands take foblet off the machine: service, unit, drop-in, ssh config, program folders, config, store and user (README.md: ## Removing foblet) -> Remove foblet
 # expects: after removal, the include lines for /etc/foblet/gitconfig are deleted from /etc/gitconfig (README.md:   Then delete the `[include]` lines for `/etc/foblet/gitconfig` from `/etc/gitconfig`.) -> Delete include lines
 

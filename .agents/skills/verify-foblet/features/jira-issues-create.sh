@@ -1,11 +1,11 @@
 # Create Jira issues with foblet jira create: fields, descriptions from standard input and --field values.
 # touches: internal/cli/jira.go
 # covers: foblet jira create
-# expects: create makes a new issue from --project, --type and --summary, and says which (README.md:   | `create --project <key> --type <name> --summary <text> [--description <text>] [--field <id>=<value>]...` | a new issue |) -> Create issue
-# expects: a --description given as - is read from standard input (README.md:   A `--description`, a comment's text or `--data` given as `-` is read from standard input. Put `--` before a text or file name that starts with `-`. The value of `--field` is JSON, such as `5`, `"text"` or `["a","b"]`; a value that is not JSON is taken as text.) -> Create with every field
-# expects: a --description that starts with a dash is taken as the text, and -- ends the flags (README.md:   A `--description`, a comment's text or `--data` given as `-` is read from standard input. Put `--` before a text or file name that starts with `-`. The value of `--field` is JSON, such as `5`, `"text"` or `["a","b"]`; a value that is not JSON is taken as text.) -> Create with dash text
-# expects: a --field value that is JSON (5, "text", an array) is sent as JSON (README.md:   A `--description`, a comment's text or `--data` given as `-` is read from standard input. Put `--` before a text or file name that starts with `-`. The value of `--field` is JSON, such as `5`, `"text"` or `["a","b"]`; a value that is not JSON is taken as text.; jira.go: fieldFlag) -> Create with every field
-# expects: a --field value that is not JSON is sent as text (README.md:   A `--description`, a comment's text or `--data` given as `-` is read from standard input. Put `--` before a text or file name that starts with `-`. The value of `--field` is JSON, such as `5`, `"text"` or `["a","b"]`; a value that is not JSON is taken as text.; jira.go: fieldFlag) -> Create with every field
+# expects: create makes a new issue from --project, --type and --summary, and says which (internal/cli/jira.go: create) -> Create issue
+# expects: a --description given as - is read from standard input (internal/cli/jira.go: create, internal/cli/jira.go: text) -> Create with every field
+# expects: a --description that starts with a dash is taken as the text, and -- ends the flags (internal/cli/jira.go: create, internal/cli/jira.go: parse) -> Create with dash text
+# expects: a --field value that is JSON (jira.go: fieldFlag) -> Create with every field
+# expects: a --field value that is not JSON is sent as text (jira.go: fieldFlag) -> Create with every field
 # expects: a --field that is not <id>=<value> is refused (jira.go: fieldFlag) -> Refuse bad create
 # expects: create sends the project, the type and the summary, and no description when none is given (jira.go: create) -> Create issue
 # expects: create with a missing --project, --type or --summary, or with a positional argument, prints its usage (jira.go: create) -> Refuse bad create

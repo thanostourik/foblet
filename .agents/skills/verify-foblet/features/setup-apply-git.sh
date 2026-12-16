@@ -1,19 +1,19 @@
 # Wire git to the config file with foblet apply: signing settings, local addresses, the include line and the user@ drop-in.
 # touches: internal/cli/apply.go
 # covers: foblet apply
-# expects: apply reads the config file and wires the machine to it (README.md: ## `sudo foblet apply`) -> Apply with key and addresses
-# expects: apply writes its files in full each time, so a setting taken out of the config file is taken off the machine too (README.md:   Reads the config file and wires the machine to it. It writes these files in full each time, so a setting that you take out of the config file is taken off the machine too:) -> Take settings out, Take everything out
-# expects: /etc/foblet/gitconfig makes git sign with the files above and sends each local address's upstream to the local address, and one include line for it is added to /etc/gitconfig (README.md:   `/etc/foblet/gitconfig`: git's settings. It makes git sign with the files above (`gpg.format ssh`, `gpg.ssh.program`, `user.signingkey`, and `commit.gpgsign` if `sign_commits` is on), and sends requests for each local address's upstream to the local address (`url.<local address>.insteadOf`). One `include` line for this file is added to `/etc/gitconfig`.) -> Apply with key and addresses, Signed commit
+# expects: apply reads the config file and wires the machine to it (internal/cli/apply.go: apply) -> Apply with key and addresses
+# expects: apply writes its files in full each time, so a setting taken out of the config file is taken off the machine too (internal/cli/apply.go: keep, internal/cli/apply.go: writeGitConfig) -> Take settings out, Take everything out
+# expects: /etc/foblet/gitconfig makes git sign with the files above and sends each local address's upstream to the local address, and one include line for it is added to /etc/gitconfig (internal/cli/apply.go: writeGitConfig) -> Apply with key and addresses, Signed commit
 # expects: the gitconfig names the ssh-keygen script as gpg.ssh.program whenever a key is configured (internal/cli/apply.go: writeGitConfig) -> Apply with key and addresses, Take everything out
 # expects: the gitconfig sets gpg.format ssh and user.signingkey only when the signing key file exists (internal/cli/apply.go: writeGitConfig, internal/cli/apply.go: apply) -> Apply with key and addresses, Signing key file decides
 # expects: the gitconfig sets commit.gpgsign only when sign_commits is on (internal/cli/apply.go: writeGitConfig) -> Apply with key and addresses, Take settings out
 # expects: the gitconfig has one url insteadOf block per local address, in name order, from the address's local address and its upstream without a trailing slash (internal/cli/apply.go: writeGitConfig) -> Apply with key and addresses, Take settings out
 # expects: the include line is appended to /etc/gitconfig on its own line after existing text, and not added twice (internal/cli/apply.go: writeGitConfig) -> Include once
-# expects: the drop-in for the configured user's id makes the user's services start after foblet.service, and systemd reads it (README.md:   `/etc/systemd/system/user@<user id>.service.d/foblet.conf`: makes the user's own services start after foblet at boot.; internal/cli/apply.go: startUserServicesAfterFoblet) -> Apply with key and addresses
+# expects: the drop-in for the configured user's id makes the user's services start after foblet.service, and systemd reads it (internal/cli/apply.go: startUserServicesAfterFoblet) -> Apply with key and addresses
 # expects: apply removes the foblet drop-in of any other user id (internal/cli/apply.go: startUserServicesAfterFoblet) -> Drop-ins, Other user
 # expects: systemd is reloaded only when a drop-in changed (internal/cli/apply.go: startUserServicesAfterFoblet) -> Drop-ins
-# expects: the settings are system-wide with the lowest priority, so a setting in the user's own ~/.gitconfig wins (README.md:   These are system-wide git settings, which have the lowest priority in git: a setting in your own `~/.gitconfig` or in a repo still wins. None of this depends on the `SSH_AUTH_SOCK` environment variable.) -> Own settings win
-# expects: signing works with no SSH_AUTH_SOCK in the environment, and sign_commits signs a commit with no -S (README.md:   These are system-wide git settings, which have the lowest priority in git: a setting in your own `~/.gitconfig` or in a repo still wins. None of this depends on the `SSH_AUTH_SOCK` environment variable.) -> Signed commit
+# expects: the settings are system-wide with the lowest priority, so a setting in the user's own ~/.gitconfig wins (internal/cli/apply.go: writeGitConfig) -> Own settings win
+# expects: signing works with no SSH_AUTH_SOCK in the environment, and sign_commits signs a commit with no -S (internal/cli/apply.go: apply, internal/cli/apply.go: writeGitConfig) -> Signed commit
 
 cfg() { printf '%s' "$1" | box root sh -c 'cat > /etc/foblet/foblet.toml'; }
 reloads() { box root journalctl -o cat _PID=1 | grep -c 'Reloading' || true; }

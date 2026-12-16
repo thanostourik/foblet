@@ -1,8 +1,8 @@
 # Call any Jira endpoint with foblet jira api, with the login the service adds, and read Jira's answer as it is.
 # touches: internal/cli/jira.go internal/cli/jiraclient.go
 # covers: foblet jira api
-# expects: foblet jira --url <jira address> runs a command against the Jira of the entry whose address is --url, with that entry's login (README.md: ## `foblet jira --url <jira address> [--json] <command>`) -> Call myself
-# expects: api sends any other Jira call and prints Jira's answer as it is (README.md:   | `api <method> <path> [--data <json>]` | any other Jira call, such as `api GET /rest/api/2/myself`; prints Jira's answer as it is |) -> Call myself, Post data, Put data from stdin
+# expects: foblet jira --url <jira address> runs a command against the Jira of the entry whose address is --url, with that entry's login (internal/cli/jira.go: jiraCommand, internal/cli/jiraclient.go: jiraHTTPClient) -> Call myself
+# expects: api sends any other Jira call and prints Jira's answer as it is (internal/cli/jira.go: api) -> Call myself, Post data, Put data from stdin
 # expects: the method is read in any letter case (internal/cli/jira.go: api) -> Call myself
 # expects: --data sends its text as the JSON body, and --data - reads the body from standard input (internal/cli/jira.go: api) -> Post data, Put data from stdin
 # expects: Jira requests go over the service socket with Foblet-Login and Foblet-Address, so the service adds the login and the program holds no secret (internal/cli/jiraclient.go: jiraHTTPClient) -> Call myself

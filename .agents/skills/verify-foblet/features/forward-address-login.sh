@@ -1,13 +1,13 @@
 # Send requests through local addresses and git through foblet: each gets the entry's login, a basic or a bearer one, and the caller's own login is dropped.
 # touches: internal/address/address.go internal/forward/login.go internal/forward/relay.go
 # covers: local address request
-# expects: login says how the login is added: each address adds the kind it names (README.md:   `login`: how the login is added.) -> Basic login, Bearer login
-# expects: basic sends the entry's username and secret as an HTTP Basic login (README.md:   `basic`: the entry's username and secret, as an HTTP Basic login.; internal/forward/login.go: RoundTrip) -> Basic login
-# expects: bearer sends the entry's secret as a Bearer token, whatever its username (README.md:   `bearer`: the entry's secret, as a Bearer token.; internal/forward/login.go: RoundTrip) -> Bearer login
-# expects: git = true makes git send every request for upstream to the local address, and local addresses are only for git (README.md:   `git`: must be `true`: local addresses are only for git. It makes git send every request for `upstream` to the local address. Other programs reach a service through the service socket.) -> Git over the address, Refuse git false
-# expects: the address uses the entry whose address is the upstream, so one host under two upstreams uses two entries (README.md:   **Which entry an address uses.** The one whose address is `upstream`: in the example above, `https://gitlab.example.com`.) -> Basic login, Entry per upstream
-# expects: git over HTTPS needs nothing: repos keep their remote URLs, with no stored token (README.md:   **git over HTTPS:** nothing to do. Repos keep their remote URLs. Remove the old token from `~/.git-credentials`.) -> Git over the address
-# expects: git push of a pack over 1 MiB and git fetch work through the local address, and the service gets the pushed commit (README.md:   **git over HTTPS:** nothing to do. Repos keep their remote URLs. Remove the old token from `~/.git-credentials`.) -> Git push and fetch
+# expects: login says how the login is added: each address adds the kind it names (internal/config/config.go: validate, internal/address/address.go: New) -> Basic login, Bearer login
+# expects: basic sends the entry's username and secret as an HTTP Basic login (internal/forward/login.go: RoundTrip) -> Basic login
+# expects: bearer sends the entry's secret as a Bearer token, whatever its username (internal/forward/login.go: RoundTrip) -> Bearer login
+# expects: git = true makes git send every request for upstream to the local address, and local addresses are only for git (internal/config/config.go: validate, internal/cli/apply.go: writeGitConfig) -> Git over the address, Refuse git false
+# expects: the address uses the entry whose address is the upstream, so one host under two upstreams uses two entries (internal/address/address.go: New) -> Basic login, Entry per upstream
+# expects: git over HTTPS needs nothing: repos keep their remote URLs, with no stored token (internal/cli/apply.go: writeGitConfig) -> Git over the address
+# expects: git push of a pack over 1 MiB and git fetch work through the local address, and the service gets the pushed commit (internal/cli/apply.go: writeGitConfig, internal/forward/relay.go: Forward) -> Git push and fetch
 # expects: the caller's Authorization and Cookie are dropped, so only the entry's login reaches the service (internal/forward/relay.go: outgoing, outgoingHeader) -> Basic login
 # expects: the caller's Forwarded, X-Forwarded-For, X-Forwarded-Host and X-Forwarded-Proto headers are dropped (internal/forward/relay.go: outgoingHeader) -> Basic login
 # expects: a request goes to the upstream's host, with its path and query, and under the upstream's own path when it has one, escapes kept, an encoded slash at its end too, and an empty query kept (internal/address/address.go: target, basePath) -> Basic login, Entry per upstream
