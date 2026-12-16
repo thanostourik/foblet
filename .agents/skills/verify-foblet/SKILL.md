@@ -78,10 +78,12 @@ names, and report every feature `blocked: no isolation`. Otherwise:
 3. When the feature of the change passes, run `verify affected` once. It checks what is
    near the change, and prints each feature's summary line as soon as that feature
    finishes, as `[<done>/<total>] <line>`. It drives:
-   - the features whose recipe the change edited or added;
+   - new or edited recipes, except validated changes only to source references in
+     `# expects:` and paths in `# touches:`. Repair missing files and functions
+     reported by `affected`, including references left behind by a rename, then retry;
    - the features that check the edited code. For each changed line, `verify affected`
      finds the function, handler, component or query the line sits in. A feature checks
-     that code when one of its `# expects:` lines cites it, or cites a unit test of it.
+     that code when one of its `# expects:` lines cites it, or a legacy line cites its unit test.
      When more than five features do, it drives the five whose behaviors share most
      words with the edit, and names the others.
 
@@ -138,10 +140,10 @@ commands. Wait until it finishes, then read its output once. Do not poll it or t
   runs on its dev server unless the first `verify up` set `VERIFY_APP=build`. A failed
   `verify up` prints the launch output of each copy that did not start, and the errors its
   app logged meanwhile (`bin/server-errors.sh`).
-- `verify affected [--dry] [--base <ref>]`: drive the features whose recipe a change
-  against the default branch edited, and up to five features that check the code it
-  edited. It leaves out a feature that passed on this exact code since the last
-  `verify up`, and names it. It lists the features left for you to judge, as
+- `verify affected [--dry] [--base <ref>]`: drive new and changed recipes except
+  validated reference corrections, plus up to five features checking edited code.
+  It lists and skips features that passed on this exact code since the last
+  `verify up`. It lists the features left for you to judge, as
   [Check a change](#check-a-change) describes. `--dry` only lists and drives nothing, so
   it never checks a change. `--base <ref>` compares against another ref. It exits 1 while
   the change adds entry points or actions no recipe covers.
@@ -156,8 +158,8 @@ commands. Wait until it finishes, then read its output once. Do not poll it or t
   - entry points (routes, screens, commands) that no feature's `# covers:` line names, with
     the count covered;
   - actions `bin/actions.sh` prints that no `# expects:` line cites by file and name;
-  - lines of an area's expectation list (`.cache/expect/<area>.txt`) that no recipe of that
-    area cites.
+  - planned behaviors missing from the assigned recipe or step, and harvested
+    examples still needing a plan. These checks use the local planning cache.
 
   With an area of `.cache/areas.txt`, it lists only that area's. It ends with every reason
   an `# expects:` line is marked not driven, most used first, with the count of its lines
@@ -206,9 +208,9 @@ ports, keys):
 # Create a note from the browser, and confirm it is saved.
 # touches: web/src/NoteEditor.tsx server/routes/notes.ts
 # covers: /notes/new, POST /api/notes
-# expects: a new note opens an empty editor (web/test/editor.test.ts: opens blank) -> Open editor
-# expects: a saved note is stored with its title (README.md: ## Notes) -> Save note
-# expects: a blank title is refused (web/test/editor.test.ts: rejects blank title) -> not driven: the form blocks the submit natively
+# expects: a new note opens an empty editor (NoteEditor.tsx: NoteEditor) -> Open editor
+# expects: a saved note is stored with its title (notes.ts: saveNote) -> Save note
+# expects: a blank title is refused (NoteEditor.tsx: handleSave) -> not driven: the form blocks the submit natively
 
 cleanup() { notes delete --prefix verify-create-note- || true; }
 
@@ -236,16 +238,11 @@ wait_for 10 api GET /notes?title=verify-create-note-1
 - `# expects: <behavior> (<source>) -> <step label>` comes once for every behavior the
   docs, the tests or the request state for this feature: what it does, its errors, limits
   and side effects. Join several labels with `, `.
-  - `<source>` is the behavior's line in the expectation list of the feature or its area
-    (`.cache/expect/`), without the `- `, such as `web/test/editor.test.ts: opens blank` or
-    `README.md: ## Notes`.
-  - A behavior taken from the source code cites its file and function instead, as
-    `<file name>: <function>` (`NoteEditor.tsx: handleSave`). `verify uncovered` counts an
-    action covered only when a line names both.
-  - Cite the function that produces the behavior, by its name in the code, never by a
-    label of your own such as `BLE getFile`. `verify affected` drives the feature when a
-    change edits the function it cites, and finds that function only by this name.
-    `verify lint` lists the lines whose name the code does not have.
+  - Cite the application file and actual function that produces the behavior, such
+    as `NoteEditor.tsx: handleSave`. Use the enclosing named component for an inline
+    handler. State what the user does in the behavior. Include the relative path
+    when filenames repeat. `verify affected` uses that reference to select recipes.
+    Keep test names and documentation headings in temporary planning files only.
   - A behavior that several functions produce cites each, joined with `, `
     (`notes.py: add, store.py: save`).
 - Each behavior gets one line, in the recipe whose step drives it. A recipe that only
@@ -277,7 +274,7 @@ wait_for 10 api GET /notes?title=verify-create-note-1
   - Read the feature's tests and docs for them before writing steps. Read each test's
     body, not only its name. The expectation list holds one line per test, but a test that
     checks several cases, such as a loop over rejected values or one date at each edge of a
-    period, gives one `# expects:` line per case, each citing that test.
+    period, gives one `# expects:` line per case, each citing production code.
   - Then always take the rest from the source, one behavior per line, never merged, for
     every branch some input can reach: each field and its validation message, each button and what it does, each state (empty,
     loading, filtered, paging, editing, error, limit), each error response, each
@@ -297,14 +294,20 @@ wait_for 10 api GET /notes?title=verify-create-note-1
   - `# deadline: <seconds>` when the whole feature needs longer than 180 s. Give it at
     least one and a half times its time in a `verify all` pass. The runner marks a pass
     that used two thirds of its deadline.
-  - `# known failure: <step label>` for a product defect already reported. Its failure then
-    reads `known failure at "<step label>"`. Report that line as it is, with no new
-    diagnosis.
+  - `# known failure: <defect-id> | <final step label>` for one reported defect.
+    See "When a drive fails" for the exact check. Report an unexpected pass for
+    review. Keep the marker until confirmed, with no extra run for that purpose.
 
   First give the feature its own tenant, account, key, workspace, schema, prefix or data
   folder. Mark it `# shares` or `# alone` only when the clash remains.
 
 ### Steps
+
+Share repeated sign-in, menu navigation, readiness waits and isolated temporary
+directory setup in project helpers. Wait for a usable control or a successful
+response. A missing spinner alone proves nothing. Keep business assertions in
+each recipe. Exercise changed helpers through representative callers, including
+a cold start. Leave unrelated recipes alone.
 
 - Write each locator from a snapshot of the real screen, and each check from one real API
   response. Never write them from the source alone: names and response shapes read from
@@ -335,10 +338,9 @@ wait_for 10 api GET /notes?title=verify-create-note-1
   absent. While a dialog is open or closing, the page behind it is hidden from role
   queries, so a wait for `detached` or `hidden` passes at once, while the item is still on
   screen.
-- Do a multi-step UI action in one driver call (one Playwright `run-code` with several
-  actions and their waits): every call costs about a second. Act through `run-code` only.
-  The Playwright CLI's `click` and `press` wait 6 to 10 s for the network to go quiet, and
-  do not wait for the element.
+- Use Playwright `run-code` for all actions. Group a multi-step action and its waits in
+  one call. The Playwright CLI's `click` and `press` wait for the network to go quiet
+  and do not wait for the element.
 - Use stable handles: roles and accessible names, data attributes, routes, prompt strings.
   Never coordinates or tab order. The helper calls and traps of this project are in
   `PROJECT.md`.
@@ -443,7 +445,14 @@ to the next line. The failure is one of:
   own APIs or setup, inside the run's environment. Missing seed data is not a blocker.
 - **Product defect:** the app contradicts supported expected behavior. Fix the code when it
   is part of the task. Otherwise report it, leave the recipe failing, and add
-  `# known failure: <step label>` to its header. Put that check last, so it hides no other.
+  one marker such as `# known failure: date-one-day-early | Check saved date`.
+  Put the assertion last in that final step. Only after a successful read,
+  use `if [[ "$saved" == "$yesterday" ]]; then known_failure date-one-day-early; fi`
+  followed by the normal assertion `[[ "$saved" == "$today" ]]`. Use a short
+  lowercase id with digits or hyphens. Never match log text or excuse every
+  incorrect value. A different failure still fails. Split independent defects
+  into separate recipes. A legacy step-only marker grants no exemption. Convert
+  it only with evidence of the exact result during a normal run.
 - **Uncertain expectation:** report what you saw and the decision that is missing. Never
   rewrite an expectation just to pass.
 

@@ -14,6 +14,14 @@ step() {
   printf '\n== %s: %s (at %ss)\n' "$1" "${2:-}" "$SECONDS"
 }
 
+known_failure() {
+  [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]] || exit 2
+  printf '%s\n' "$1" > "$VERIFY_DIR/defect"
+  echo "known_failure $1" > "$VERIFY_DIR/error"
+  echo "Observed defect $1"
+  exit 86
+}
+
 wait_for() {
   local seconds=$1 out=$VERIFY_DIR/wait.out
   shift

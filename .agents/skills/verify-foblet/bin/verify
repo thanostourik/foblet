@@ -118,7 +118,7 @@ merge_base() {
 changed_in() {
   local merge
   merge=$(merge_base "$1") || return 1
-  { git -C "$1" diff --name-only "$merge"; git -C "$1" ls-files -o --exclude-standard; } | sort -u
+  { git -C "$1" diff --no-renames --name-only "$merge"; git -C "$1" ls-files -o --exclude-standard; } | sort -u
 }
 
 changed_files() {
@@ -245,10 +245,21 @@ select_affected() {
   : > "$work/reach"
   : > "$work/new"
   : > "$work/spare"
+  : > "$work/references"
+  if [[ -x "$skill/bin/entrypoints.sh" ]]; then
+    uncovered_items > "$work/uncovered" || return 1
+  fi
+  if [[ "$command" == affected && -x "$skill/bin/reach" ]] && command -v python3 > /dev/null; then
+    local merge
+    merge=$(merge_base "$root") || return 1
+    "$skill/bin/reach" --changes "$work" "$merge" > "$work/references" || return 1
+    [[ ! -s "$work/references" ]] || echo "Only references changed: $(paste -s -d ' ' "$work/references")"
+  fi
   while IFS= read -r file; do
     case $file in
       "$skill_rel"/features/*.sh)
         feature=$(basename "$file" .sh)
+        grep -Fxq -- "$feature" "$work/references" && continue
         [[ -f "$skill/features/$feature.sh" ]] && echo "$feature" >> "$work/affected" ;;
       "$skill_rel"/bin/verify | "$skill_rel"/bin/lib.sh | "$skill_rel"/bin/harvest | "$skill_rel"/bin/areas | "$skill_rel"/bin/reach) continue ;;
       "$skill_rel"/bin/*)
@@ -316,7 +327,7 @@ select_affected() {
     sed -n 's/^quiet\t/  /p' "$work/reach"
   fi
   [[ -x "$skill/bin/entrypoints.sh" ]] || return 0
-  uncovered_items | awk -F '\t' 'FILENAME == ARGV[1] { changed[$0]; next } $1 != "expectation" && ($3 in changed)' "$work/changed" - > "$work/new"
+  awk -F '\t' 'FILENAME == ARGV[1] { changed[$0]; next } $1 != "expectation" && ($3 in changed)' "$work/changed" "$work/uncovered" > "$work/new"
   if [[ -s "$work/new" ]]; then
     echo "In changed files, covered by no recipe (give each a step and an '# expects:' line, or an '# expects:' line marked not driven):"
     awk -F '\t' '{ print "  " $1 ": " $2 " (" $3 ")" }' "$work/new"
@@ -362,11 +373,6 @@ lint() {
     [[ -z "$part" || -x "$skill/bin/start-$part.sh" ]] || report "'# needs: $part' has no executable bin/start-$part.sh"
     grep -q '^step ' "$file" || report "no step"
     grep -n '^step ' "$file" | grep -v -E '^[0-9]+:step "[^"]*" "[^"]+"' | sed "s/^\([0-9]*\):.*/$feature: step on line \1 has no sentence of what it proves (step \"<label>\" \"<action and expected result>\")/" | grep . && problems=1
-    if [[ -f "$cache/expect/$feature.txt" ]]; then
-      while IFS= read -r source; do
-        grep -q -F -- "$source" <(grep '^# expects:' "$file") || report "expects no line citing ($source) from .cache/expect/$feature.txt"
-      done < <(sed -n 's/^- \([^ ][^:]*: [^ ].*\)$/\1/p' "$cache/expect/$feature.txt")
-    fi
     while IFS= read -r problem; do report "$problem"; done < <(check_expects "$file")
     grep -n -E '(^|[^A-Za-z0-9_./-])sleep([[:space:]]|$)' "$file" | sed "s/^/$feature: bare sleep, use wait_for: line /" | grep . && problems=1
     grep -n 'waitForTimeout(' "$file" | sed "s/^/$feature: waitForTimeout, wait for the state instead: line /" | grep . && problems=1
@@ -392,8 +398,15 @@ cited_nowhere() {
 check_expects() {
   awk '
     /^step "/ { label = $0; sub(/^step "/, "", label); sub(/".*$/, "", label); steps[label] }
+    /^# known failure: / { marker = substr($0, 18); markers++ }
     /^# expects:/ { line = substr($0, 12); expects[++n] = line }
     END {
+      if (markers > 1) print "split blocking defects into separate recipes"
+      if (marker ~ / [|] /) {
+        split(marker, parts, / [|] /)
+        if (parts[1] !~ /^[a-z0-9][a-z0-9-]*$/ || parts[2] != label || !label)
+          print "known failure needs a defect id and the final step label"
+      }
       for (i = 1; i <= n; i++) {
         line = expects[i]; at = index(line, " -> ")
         if (!at) { print "expects line has no \" -> \": " line; continue }
@@ -433,25 +446,12 @@ uncovered_items() {
     comm -23 "$work/entrypoints" "$work/covered" | awk '{ print "entry point\t" $0 "\t" $0 }'
   fi
   if [[ -x "$skill/bin/actions.sh" ]]; then
-    cat "$skill"/features/*.sh 2> /dev/null | sed -n 's/^# expects:[[:space:]]*//p' > "$work/cited"
     listing actions.sh > "$work/actions.raw" || exit 2
-    sort -u "$work/actions.raw" | awk -F '\t' '
-      FILENAME == ARGV[1] { cited[++n] = $0; next }
-      {
-        base = $2; sub(/.*\//, "", base); word = "(^|[^A-Za-z0-9_$])" $1 "([^A-Za-z0-9_$]|$)"
-        for (i = 1; i <= n; i++) if (index(cited[i], base) && cited[i] ~ word) next
-        print "action\t" $1 "\t" $2
-      }' "$work/cited" -
+    "$skill/bin/reach" --actions < "$work/actions.raw" || exit 2
   fi
-  cat "$skill"/features/*.sh 2> /dev/null | grep '^# expects:' > "$work/cited"
-  for list in "$cache"/expect/*.txt; do
-    [[ -f "$list" ]] || continue
-    name=$(basename "$list" .txt)
-    [[ -f "$skill/features/$name.sh" ]] && continue
-    sed -n 's/^- \([^ ][^:]*: [^ ].*\)$/\1/p' "$list" | while IFS= read -r source; do
-      grep -q -F -- "$source" "$work/cited" || printf 'expectation\t%s\t%s\n' "$source" "$name"
-    done
-  done
+  if [[ -d "$cache/expect" ]]; then
+    "$skill/bin/brief" --coverage || exit 2
+  fi
 }
 
 # Every reason an '# expects:' line is marked not driven, most used first, with its features; of one area when $1 names it.
@@ -736,13 +736,18 @@ line_of() {
   status=$(cat "$dir/status") seconds=$(cat "$dir/seconds")
   [[ -e "$dir/step" ]] && step=$(cat "$dir/step")
   [[ -e "$dir/result" ]] && result=$(head -n 1 "$dir/result")
+  local marker
+  marker=$(header "$feature" "known failure")
   local tail="" intent="" limit server="" errors=$cache/evidence/$1/server-errors.txt
   grep -q -x cleanup-failed "$dir/result" 2> /dev/null && tail="; clean up failed"
   [[ -s "$errors" ]] && server="; server errors: $(head -n 1 "$errors" | cut -c 1-160) ($errors)"
   [[ -s "$dir/intent" ]] && intent=" ($(head -c 160 "$dir/intent"))"
   if ((status == 0)) && [[ "$result" == pass ]]; then
     local slow="" step_slow
-    ((seconds > budget)) && slow=", slow: over ${budget}s, split or speed it up"
+    if [[ -n "$marker" ]]; then
+      slow=", unexpected pass: review known failure"
+    fi
+    ((seconds > budget)) && slow+=", slow: over ${budget}s, split or speed it up"
     step_slow=$(awk '/^== / && match($0, /\(at ([0-9]+)s\)$/) { t = substr($0, RSTART + 4, RLENGTH - 6) + 0; if (label != "" && t - start > 10) { out = out sep "\"" label "\" " (t - start) "s"; sep = ", " }; label = ($0 ~ /^== Clean up/) ? "" : substr($0, 4, index($0, ":") - 4); start = t } END { printf "%s", out }' "$dir/log" 2> /dev/null)
     [[ -n "$step_slow" ]] && slow+=", steps over 10 s: $step_slow"
     limit=$(cat "$dir/deadline")
@@ -754,7 +759,14 @@ line_of() {
     echo "$feature: timeout after ${seconds}s at \"$step\" ($dir/log$where)$server$tail"
   else
     verdict="fail"
-    header "$feature" "known failure" | grep -q -x -F "$step" && verdict="known failure"
+    if ((status == 86)) && [[ "$result" == fail && -z "$tail" && -s "$dir/defect" ]]; then
+      local defect
+      defect=$(cat "$dir/defect")
+      if [[ "$marker" == "$defect | $step" &&
+            "$(sed -n 's/^step "\([^"]*\)".*/\1/p' "$skill/features/$feature.sh" | tail -1)" == "$step" ]]; then
+        verdict="known failure"
+      fi
+    fi
     local command said
     command=$(head -n 1 "$dir/error" 2> /dev/null | cut -c 1-120)
     said=$(sed -e '/^== Clean up/,$d' -e 's/\x1b\[[0-9;]*m//g' "$dir/log" | awk '/^== / { error = ""; open = 0; next } /^### Error/ { error = ""; open = 1; next } /^###/ || (open && !NF && error != "") { open = 0 } open && NF && !/^Call log:/ { sub(/^[[:space:]-]+/, ""); error = error (error == "" ? "" : " ") $0 } END { printf "%s", error }' | cut -c 1-300)
@@ -1021,8 +1033,16 @@ case $command in
     for feature in $(all_features); do printf '%s: %s\n' "$feature" "$(summary_of "$feature")"; done ;;
   lint)
     (($#)) || set -- $(all_features)
-    lint "$@" && echo "lint: ok"
-    result=$?
+    result=0
+    lint "$@" || result=1
+    if [[ -d "$cache/expect" ]]; then
+      "$skill/bin/brief" --coverage "$@" > "$work/missing" || exit 2
+      if [[ -s "$work/missing" ]]; then
+        cat "$work/missing"
+        result=1
+      fi
+    fi
+    ((result)) || echo "lint: ok"
     cited_nowhere "$@"
     exit $result ;;
   uncovered)
