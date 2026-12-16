@@ -8,7 +8,7 @@ Before calling work on foblet complete, verify it with
 before the fix, and see it fail. Update the recipes for behavior the change adds, alters
 or removes. Drive only that feature until it passes. Then run `verify affected` once,
 drive by name the features it lists that your change alters, fix failures, and run
-`verify down` at the end. `verify affected` drives the recipes the change edited and the
+`verify down` at the end. `verify affected` skips validated reference-only edits and drives changed recipes and the
 features that check the code it edited. Run `verify all` only when asked. A refactor is
 verified too, even though it is meant to change no behavior.
 
