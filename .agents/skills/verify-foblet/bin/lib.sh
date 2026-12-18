@@ -8,6 +8,7 @@ export PATH="$VERIFY_SKILL/bin:$PATH"
 verify_step=Start verify_step_since=$EPOCHSECONDS
 
 step() {
+  [[ -z ${VERIFY_TIMING:-} ]] || printf 'step %s\n' "${EPOCHREALTIME/,/.}" >> "$VERIFY_TIMING" || true
   verify_step=$1 verify_step_since=$EPOCHSECONDS
   printf '%s\n' "$1" > "$VERIFY_DIR/step"
   printf '%s\n' "${2:-}" > "$VERIFY_DIR/intent"
@@ -70,6 +71,7 @@ verify_end() {
   else
     printf 'pass\n' > "$VERIFY_DIR/result"
   fi
+  [[ -z ${VERIFY_TIMING:-} ]] || printf 'cleanup %s\n' "${EPOCHREALTIME/,/.}" >> "$VERIFY_TIMING"
   printf '\n== Clean up (at %ss)\n' "$SECONDS"
   (set -e; cleanup)
   cleanup_status=$?

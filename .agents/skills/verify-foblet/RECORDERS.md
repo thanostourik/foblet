@@ -115,9 +115,11 @@ rest of the area at the same time, sharing what they learn in `<skill>/.cache/tr
    Fix all failing recipes together in one turn (parallel Edit calls) rather than one at a
    time. After that, drive only the recipes you edited, together in one call, until each
    passes. A failing feature's line comes with the end of its log and evidence excerpts:
-   open a log or evidence file only when that is not enough. When a pass is marked slow,
-   check `pw-calls.log` or `maestro-calls.log` or step times once, remove what is plainly
-   avoidable, and spend no further runs on speed.
+   open a log or evidence file only when that is not enough. Review the profile on the
+   first drive. Use the slowest step and call counts to remove redundant setup, launches,
+   navigation and waits. Keep each actor isolated and wait for the state the action
+   produces. Compare the next drive with the first and keep only measured improvements
+   that preserve every check and its evidence.
 5. Run `<skill>/bin/finish <feature> <feature> ...` with all your features. Run no lint and
    no `verify uncovered` of your own before it: in one call it lints them, flags invalid
    not-driven reasons, drives them once together with up to three other passed features,
