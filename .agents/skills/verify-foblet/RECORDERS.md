@@ -37,7 +37,9 @@ Start no app, browser or drive of a feature: the environment may not exist yet.
      feature <area>-<goal>
      covers: <comma-separated entry points, or none>
      functions: <file>: <func1>, <func2>; <other_file>: <func3>
-     expectations: E1, E2, E5
+     E1: a blank title is rejected -> Reject blank title
+     E1: long titles are rejected -> Reject long title
+     E2: a valid title is stored -> Save note
      notes: <optional 1-line scope note: dispatcher branch, shared-file boundary, or # alone/# shares hint>
 
      ignored: <file>: <func> (<reason: internal helper | other area | dead code>)
@@ -45,7 +47,10 @@ Start no app, browser or drive of a feature: the environment may not exist yet.
 
    - Rules:
      - Every entry point of the area goes in `covers:` of at least one feature.
-     - Every expectation `E#` goes in `expectations:` of **exactly one** feature.
+     - Assign every E number to one feature. Read the underlying cases and repeat
+       the number for each distinct behavior. Use the exact recipe wording and step
+       label, or `not driven: <reason>` under the Header rules. Reuse an existing
+       behavior and step when already covered. Keep the mapping in this plan only.
      - Every non-trivial function of a primary file goes in `functions:` of a feature OR in
        `ignored:` with a short reason.
      - A dispatcher function (such as `cli.py: main` or `server.py: do_POST`) may be cited
@@ -90,13 +95,14 @@ rest of the area at the same time, sharing what they learn in `<skill>/.cache/tr
    project's API helper for any response shape not clear from the brief.
 3. Write **all** recipes of your group, `<skill>/features/<feature>.sh`, in **one turn**
    (parallel Write calls) before driving any of them.
-   - Every assigned expectation `E#` gets at least one `# expects:` line citing it verbatim
-     (splitting a multi-case test into one line per case, each citing that test).
+   - Write the planned behavior and step exactly, with the production file and
+     function in parentheses before the arrow. Keep test and doc names out of
+     recipes. Use the enclosing named component for inline handlers.
    - Go through every function your brief shows, branch by branch, and give every reachable
      refusal, limit, state, default and side effect its own `# expects:` line and step,
      citing `<file>: <function>`. Never merge two behaviors into one line, and never write
      two lines for one behavior (when a test and a function state the same behavior, write
-     one line citing both joined with `; `).
+     one line citing the function).
    - Respect `notes:` for dispatcher branches and shared files; add nothing that belongs to
      another feature or another area. A recipe that already exists (such as the example) is
      completed, not rewritten from scratch.
@@ -168,6 +174,9 @@ record the area again.
   step needs, append `need: <what the step needs>` to the traps file and read the file
   again. Another recorder may have it or be building it. When none has, build it: missing
   tooling of the project is never a reason, as the Recipes section says.
+- Share repeated navigation, sign-in, readiness checks and temporary directories.
+  Wait for something usable. Keep business checks in recipes. Exercise a changed
+  helper from cold start and through representative callers.
 - Announce a helper before you build it: append `building bin/<name>: <what it will do>`
   to the traps file first. When the file already announces a helper for the same job,
   build none of your own. Do your other work, read the file again, and use that helper once
@@ -189,9 +198,8 @@ record the area again.
   otherwise costs five minutes. When your shell tool takes a time limit of its own, also
   give every call that runs no drive 2 minutes: a command that waits for input, such as a
   `cat` with no file, is not stopped by the `timeout` in front of another command.
-- For a product defect, add `# known failure: <step label>` to the recipe's header. Never
-  weaken or drop a check to get past it: checking only the response when the stored result
-  is wrong hides the defect. Keep the check, last in its step.
+- Follow "When a drive fails" for the defect id, final step and exact
+  `known_failure` condition. Never weaken or drop the assertion.
 - A helper can have a defect, or a helper or stub cannot yet return the data or the failure
   a step needs. Fix it when the fix is small and cannot break other features, and name it
   in your result. Write a copy and move it over the helper with `mv`: other drives are

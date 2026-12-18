@@ -7,7 +7,7 @@
 # expects: with --json, assign and link print JSON instead of plain text (internal/cli/jira.go: print) -> Assign as JSON, Link as JSON
 # expects: assign to a user Jira does not know, or on an issue it does not have, shows Jira's refusal and changes nothing (internal/cli/jira.go: assign, internal/cli/jira.go: issuePath) -> Refuse bad assign
 # expects: assign without exactly one key and one user prints its usage (internal/cli/jira.go: assign) -> Refuse bad assign
-# expects: `link PROJ-1 Blocks PROJ-2` makes PROJ-1 block PROJ-2 (README.md:   | `link <key> <type> <other key>` | `link PROJ-1 Blocks PROJ-2` makes PROJ-1 block PROJ-2 |) -> Link issues
+# expects: `link PROJ-1 Blocks PROJ-2` makes PROJ-1 block PROJ-2 (internal/cli/jira.go: link) -> Link issues
 # expects: link says "linked <key> to <other key> (<type>)" (internal/cli/jira.go: link) -> Link issues
 # expects: link of a link type or an issue Jira does not have shows Jira's refusal and links nothing (internal/cli/jira.go: link) -> Refuse bad link
 # expects: link without exactly one key, one type and one other key prints its usage (internal/cli/jira.go: link) -> Refuse bad link

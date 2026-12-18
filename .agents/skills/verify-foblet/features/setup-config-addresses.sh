@@ -1,13 +1,13 @@
 # Define local addresses for git servers in the config file, and see foblet apply refuse each wrong setting.
 # touches: internal/config/config.go
-# expects: [address.<name>] is one local address for a git server over HTTPS, and the name is the user's choice (README.md:   `[address.<name>]`: one local address, for a git server over HTTPS. The name is yours to choose.) -> Basic login, Bearer login
-# expects: upstream is the real service, https://host or https://host/path (README.md:   `upstream`: the real service, `https://host` or `https://host/path`.) -> Basic login, Refuse upstream
-# expects: port is the port of the local address, which listens on 127.0.0.1 and [::1] only (README.md:   `port`: the port of the local address. It listens on `127.0.0.1` and `[::1]` only. Write it on its own line as `port = <number>`: other tools read these lines.; internal/config/config.go: Local) -> Local port
-# expects: login says how the login is added (README.md:   `login`: how the login is added.) -> Basic login, Bearer login
-# expects: basic adds the entry's username and secret as an HTTP Basic login (README.md:   `basic`: the entry's username and secret, as an HTTP Basic login.) -> Basic login
-# expects: bearer adds the entry's secret as a Bearer token (README.md:   `bearer`: the entry's secret, as a Bearer token.) -> Bearer login
-# expects: git = true makes git send every request for upstream to the local address (README.md:   `git`: must be `true`: local addresses are only for git. It makes git send every request for `upstream` to the local address. Other programs reach a service through the service socket.) -> Basic login, Bearer login
-# expects: an address uses the entry whose address is its upstream, without a trailing slash (README.md:   **Which entry an address uses.** The one whose address is `upstream`: in the example above, `https://gitlab.example.com`.; internal/config/config.go: LoginKey) -> Basic login
+# expects: [address.<name>] is one local address for a git server over HTTPS, and the name is the user's choice (internal/config/config.go: validate, internal/address/address.go: New) -> Basic login, Bearer login
+# expects: upstream is the real service, https://host or https://host/path (internal/config/config.go: validate, internal/address/address.go: target) -> Basic login, Refuse upstream
+# expects: port is the port of the local address, which listens on 127.0.0.1 and [::1] only (internal/config/config.go: Local) -> Local port
+# expects: login says how the login is added (internal/config/config.go: validate) -> Basic login, Bearer login
+# expects: basic adds the entry's username and secret as an HTTP Basic login (internal/forward/login.go: RoundTrip) -> Basic login
+# expects: bearer adds the entry's secret as a Bearer token (internal/forward/login.go: RoundTrip) -> Bearer login
+# expects: git = true makes git send every request for upstream to the local address (internal/config/config.go: validate, internal/cli/apply.go: writeGitConfig) -> Basic login, Bearer login
+# expects: an address uses the entry whose address is its upstream, without a trailing slash (internal/config/config.go: LoginKey) -> Basic login
 # expects: an upstream that is not an http or https address with a host and no query, fragment or user is refused (internal/config/config.go: validate) -> Refuse upstream
 # expects: a port outside 1 to 65535 is refused (internal/config/config.go: validate) -> Refuse port
 # expects: a port already used by another address is refused (internal/config/config.go: validate) -> Refuse duplicate port

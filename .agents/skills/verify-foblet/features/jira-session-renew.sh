@@ -1,12 +1,12 @@
 # Assign Jira issues, and keep working when Jira ends the session: foblet jira logs in again and sends the request once more.
 # touches: internal/forward/jira.go internal/cli/jira.go
 # covers: foblet jira assign, foblet jira create, foblet jira attachment upload, foblet jira api, foblet jira view
-# expects: assign gives the issue to a username (README.md:   | `assign <key> <user>` | a username, or an account id on Jira Cloud; `none` unassigns |; internal/cli/jira.go: assign) -> Assign user
-# expects: assign takes an account id on Jira Cloud (README.md:   | `assign <key> <user>` | a username, or an account id on Jira Cloud; `none` unassigns |; internal/cli/jira.go: assign) -> Assign on Cloud
-# expects: assign none unassigns (README.md:   | `assign <key> <user>` | a username, or an account id on Jira Cloud; `none` unassigns |; internal/cli/jira.go: assign) -> Unassign
+# expects: assign gives the issue to a username (internal/cli/jira.go: assign) -> Assign user
+# expects: assign takes an account id on Jira Cloud (internal/cli/jira.go: assign) -> Assign on Cloud
+# expects: assign none unassigns (internal/cli/jira.go: assign) -> Unassign
 # expects: assign to a user Jira does not know is refused with Jira's message (internal/cli/jira.go: assign) -> Assign unknown user
 # expects: a 401 right after a login is returned as it is, with no new login (internal/forward/jira.go: current, internal/forward/jira.go: sessionEnded, internal/forward/jira.go: RoundTrip) -> Young session
-# expects: foblet logs in again when Jira ends the session, and the request that found it ended is sent again (README.md:   **Self-hosted Jira** logs in with a session, from the entry's username and password. The session stays in the service, and foblet logs in again when Jira ends it. A program's own login or logout at `/rest/auth/1/session` (or `latest` in place of `1`) is refused, so it can't end the session or count as a failed login. A host behind a front login gets that login too.; internal/forward/jira.go: RoundTrip, internal/forward/jira.go: sessionEnded, internal/forward/jira.go: send) -> Renew a read
+# expects: foblet logs in again when Jira ends the session, and the request that found it ended is sent again (internal/forward/jira.go: RoundTrip, internal/forward/jira.go: sessionEnded, internal/forward/jira.go: send) -> Renew a read
 # expects: a write Jira refused for a missing session is sent again with its body, and done once (internal/forward/jira.go: RoundTrip, internal/forward/jira.go: send) -> Renew a write
 # expects: a write is sent with X-Atlassian-Token no-check and a read is not (internal/forward/jira.go: send) -> Atlassian token
 # expects: cookies a Jira answer sets are kept for the next request, and cookies it clears are dropped (internal/forward/jira.go: afterAnswer, internal/forward/jira.go: cleared) -> Cookies kept

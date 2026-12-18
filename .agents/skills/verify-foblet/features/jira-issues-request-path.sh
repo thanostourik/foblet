@@ -1,7 +1,7 @@
 # Run foblet jira issue commands as the configured user, with the login added by the service, and read their usage and failure messages.
 # touches: internal/cli/jira.go internal/cli/jiraclient.go
 # covers: foblet jira view, foblet jira comment, foblet jira create
-# expects: the command uses the login of the entry whose address is --url, holds no secret, and sends its requests over the service socket where the service adds the login (README.md:   Uses a Jira with the login of the entry whose address is `--url`. The command runs as you and holds no secret: it sends its requests over the service socket, and the service adds the login.; jiraclient.go: jiraHTTPClient) -> Use the entry login
+# expects: the command uses the login of the entry whose address is --url, holds no secret, and sends its requests over the service socket where the service adds the login (jiraclient.go: jiraHTTPClient) -> Use the entry login
 # expects: a request to the Jira at --url is sent to the service with the entry's address, and the CLI sends no login of its own (jiraclient.go: jiraHTTPClient) -> Use the entry login
 # expects: a flag the command does not know prints the usage and fails (jira.go: jiraCommand, jira.go: flags) -> Refuse unknown flag
 # expects: no command, or a command the list does not have, prints the usage (jira.go: dispatch) -> Refuse unknown command

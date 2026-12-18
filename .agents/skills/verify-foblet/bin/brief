@@ -3,6 +3,7 @@
 
 Usage:
   brief --harvest [--force]         auto-write .cache/expect/<area>.txt from repo tests and docs
+  brief --coverage [<feature> ...]  list planned behaviors missing from the recipes
   brief --plan [<area> ...]         write .cache/brief/<area>.plan.md (deterministic code inventory + planner rules)
   brief <area>                      validate .cache/plan/<area>.map.txt (or legacy .cache/behaviors/<area>.txt)
   brief <area> <example>...         validate, bin-pack into groups, and write common.md + <area>.<n>.md briefs
@@ -418,7 +419,7 @@ def load_expectations(area_name):
 
 def uncovered_for(area_name):
     """Run `verify uncovered <area>` and parse entry points and actions."""
-    proc = subprocess.run([os.path.join(skill, 'bin', 'verify'), 'uncovered', area_name], capture_output=True, text=True)
+    proc = subprocess.run([os.path.join(skill, 'bin', 'verify'), 'uncovered', area_name], stdout=subprocess.PIPE, text=True, check=True)
     eps, actions = [], []
     for kind, name, file in re.findall(r'^\s+(entry point|action): (.+?)(?: \(([^()]*)\))?$', proc.stdout, re.M):
         if kind == 'entry point':
@@ -562,16 +563,6 @@ def write_plan_brief(area_name, areas, file_owners):
     return dest
 
 
-def parse_exp_ids(text, max_id):
-    ids = set()
-    for a, b in re.findall(r'\bE?(\d+)(?:\s*-\s*E?(\d+))?\b', text):
-        lo, hi = int(a), int(b or a)
-        for n in range(lo, hi + 1):
-            if 1 <= n <= max_id:
-                ids.add(n)
-    return sorted(ids)
-
-
 def parse_file_funcs(text):
     """Parse `file.py: fn1, fn2; other.ts: fn3` into ordered list of (file, func)."""
     out_list = []
@@ -597,7 +588,7 @@ def parse_file_funcs(text):
     return out_list
 
 
-def parse_map(area_name, max_exp):
+def parse_map(area_name):
     """Parse .cache/plan/<area>.map.txt into (features, ignored)."""
     path = os.path.join(skill, '.cache', 'plan', area_name + '.map.txt')
     if not os.path.isfile(path):
@@ -613,7 +604,7 @@ def parse_map(area_name, max_exp):
         m_feat = re.match(r'^feature\s+([A-Za-z0-9_-]+)\s*:?$', line, re.I)
         if m_feat:
             in_ignored = False
-            cur = {'name': m_feat.group(1), 'covers': [], 'functions': [], 'expectations': [], 'notes': []}
+            cur = {'name': m_feat.group(1), 'covers': [], 'functions': [], 'expectations': defaultdict(list), 'notes': []}
             features.append(cur)
             continue
         if re.match(r'^ignored\s*:', line, re.I):
@@ -638,14 +629,52 @@ def parse_map(area_name, max_exp):
                 cur['covers'].extend(x.strip() for x in v.split(',') if x.strip())
         elif k in ('functions', 'funcs', 'actions'):
             cur['functions'].extend(parse_file_funcs(v))
-        elif k in ('expectations', 'expects'):
-            cur['expectations'].extend(parse_exp_ids(v, max_exp))
+        elif re.fullmatch(r'e\d+', k):
+            cur['expectations'][int(k[1:])].append(v)
         elif k in ('notes', 'note'):
             if v and v.lower() != 'none':
                 cur['notes'].append(v)
-    for f in features:
-        f['expectations'] = sorted(set(f['expectations']))
     return features, ignored
+
+
+def current_map(area):
+    plan = os.path.join(skill, '.cache', 'plan', area + '.map.txt')
+    inputs = os.path.join(skill, '.cache', 'expect', area + '.txt')
+    return os.path.isfile(plan) and os.path.getmtime(plan) >= os.path.getmtime(inputs)
+
+
+def missing_cases(wanted):
+    recipes = {}
+    for path in glob.glob(os.path.join(skill, 'features', '*.sh')):
+        feature = os.path.basename(path)[:-3]
+        if wanted and feature not in wanted:
+            continue
+        lines = read(path).splitlines()
+        labels = {m[1] for line in lines if (m := re.match(r'^step "([^"]+)"', line))}
+        recipes[feature] = set()
+        for line in lines:
+            match = re.fullmatch(r'# expects: (.+) \([^()]+: .+\) -> (.+)', line)
+            if match and (match[2].startswith('not driven: ') or set(match[2].split(', ')) <= labels):
+                recipes[feature].add(f'{match[1]} -> {match[2]}')
+
+    for path in sorted(glob.glob(os.path.join(skill, '.cache', 'expect', '*.txt'))):
+        area = os.path.basename(path)[:-4]
+        mapped = set()
+        if current_map(area):
+            features, _ = parse_map(area)
+            for feature in features:
+                name = feature['name']
+                for eid, cases in feature['expectations'].items():
+                    mapped.add(eid)
+                    if wanted and name not in wanted:
+                        continue
+                    for case in cases:
+                        if case not in recipes.get(name, set()):
+                            yield area, f'{name} E{eid}: {case}'
+        if not wanted:
+            for eid, text in enumerate(load_expectations(area), 1):
+                if eid not in mapped:
+                    yield area, f'plan E{eid}: {text}'
 
 
 def resolve_area_file(file_ref, area_files):
@@ -662,7 +691,7 @@ def validate_map(area_name, areas, file_owners):
     if not info:
         sys.exit(f'brief: no area {area_name!r} in .cache/areas.txt')
     expectations = load_expectations(area_name)
-    features, ignored = parse_map(area_name, len(expectations))
+    features, ignored = parse_map(area_name)
     if features is None:
         return None, None, None
     primary, shared = classify_files(info, file_owners)
@@ -689,29 +718,30 @@ def validate_map(area_name, areas, file_owners):
         if ep.lower() not in covered_eps:
             problems.append(f'entry point not in any feature covers: `{ep}` ({fpath})')
 
-    existing_expects = ''
-    for rpath in glob.glob(os.path.join(skill, 'features', '*.sh')):
-        existing_expects += '\n'.join(l for l in read(rpath).splitlines() if l.startswith('# expects:')) + '\n'
     assigned_exps = defaultdict(list)
     for f in features:
-        for eid in f['expectations']:
+        for eid, cases in f['expectations'].items():
+            if not 1 <= eid <= len(expectations):
+                problems.append(f'unknown expectation E{eid}')
             assigned_exps[eid].append(f['name'])
+            for case in cases:
+                if not re.fullmatch(r'.+ -> .+', case):
+                    problems.append(f'E{eid} needs a behavior -> step or not driven reason: {case}')
+    if expectations and not current_map(area_name):
+        problems.append('expectation list changed, refresh the feature map')
     for eid, text in enumerate(expectations, 1):
         if eid not in assigned_exps:
-            if text not in existing_expects:
-                problems.append(f'expectation not assigned: E{eid}: {text}')
+            problems.append(f'expectation not assigned: E{eid}: {text}')
         elif len(assigned_exps[eid]) > 1:
             problems.append(f'expectation E{eid} assigned to multiple features: {", ".join(assigned_exps[eid])}')
 
     cited_pairs = [(os.path.basename(fp), fn.rpartition('.')[2]) for f in features for fp, fn in f['functions']]
-    cited_notes = ' '.join(n for f in features for n in f['notes'])
     for act, fpath in unc_actions:
         if fpath not in primary and len(file_owners[fpath]) > 1:
             continue
         base = os.path.basename(fpath)
         in_funcs = any(b == base and fn == act for b, fn in cited_pairs)
-        in_notes = base in cited_notes and re.search(r'(?<![A-Za-z0-9_$])' + re.escape(act) + r'(?![A-Za-z0-9_$])', cited_notes)
-        if not in_funcs and not in_notes:
+        if not in_funcs:
             problems.append(f'action not cited: `{base}: {act}` ({fpath})')
 
     ignored_pairs = {(os.path.basename(fp), fn.rpartition('.')[2]) for fp, fn in ignored}
@@ -929,11 +959,13 @@ def build_group_briefs_from_map(area_name, info, features):
             if feat['notes']:
                 parts.append(f'- Notes: {" | ".join(feat["notes"])}')
             if feat['expectations']:
-                parts.append('- Assigned expectations (every one needs an `# expects:` line citing it):')
+                parts.append('- Use each planned behavior and step exactly, citing the production function:')
                 for eid in feat['expectations']:
                     if 1 <= eid <= len(expectations):
                         etext = expectations[eid - 1]
                         parts.append(f'  - E{eid}: {etext}')
+                        for case in feat['expectations'][eid]:
+                            parts.append(f'    - {case}')
                         exp_lines.append(etext)
             parts.append('')
             for pair in feat['functions']:
@@ -1213,8 +1245,10 @@ def auto_harvest(areas, file_owners, force=False):
             written.append(f'{aname}: kept existing')
             continue
         lines = list(dict.fromkeys(area_tests[aname] + area_docs[aname]))
-        with open(dest, 'w') as handle:
-            handle.write(('\n'.join(lines) + '\n') if lines else '')
+        content = '\n'.join(lines) + '\n' if lines else ''
+        if not os.path.isfile(dest) or read(dest) != content:
+            with open(dest, 'w') as handle:
+                handle.write(content)
         written.append(f'{aname}: {len(area_tests[aname])} tests, {len(area_docs[aname])} doc lines')
     return written
 
@@ -1408,7 +1442,7 @@ def collect_results(filter_areas, areas):
     if completed_areas:
         print('\n== uncovered (completed areas only)')
         for area_name in completed_areas:
-            proc = subprocess.run([os.path.join(skill, 'bin', 'verify'), 'uncovered', area_name], capture_output=True, text=True)
+            proc = subprocess.run([os.path.join(skill, 'bin', 'verify'), 'uncovered', area_name], stdout=subprocess.PIPE, text=True, check=True)
             out_lines = [l for l in proc.stdout.splitlines() if l.strip()]
             has_issue = any(l.startswith(('Not covered', 'Marked not driven')) for l in out_lines)
             if not has_issue:
@@ -1431,6 +1465,10 @@ def main():
     args = sys.argv[1:]
     if not args:
         sys.exit('usage: brief --harvest [--force] | brief --plan [<area>...] | brief <area> [<example>...] | brief --all <example>... | brief --repair <id> <feature>... | brief --repair-all [<feature>...] | brief --collect [<area>...]')
+    if args[0] == '--coverage':
+        for area, missing in missing_cases(set(args[1:])):
+            print('expectation', missing.replace('\t', ' '), area, sep='\t')
+        return
     areas = parse_areas()
     file_owners = area_file_counts(areas)
 
@@ -1477,6 +1515,7 @@ def main():
                 print(f'area {a["name"]} has {len(problems)} plan issues:')
                 for p in problems:
                     print(f'  {p}')
+                sys.exit(1)
             all_groups.extend(build_group_briefs_from_map(a['name'], a, features))
         all_groups.sort(key=lambda x: -x[0])
         print(f'{len(all_groups)} briefs and common.md in {out} (heaviest first):')
@@ -1498,7 +1537,7 @@ def main():
                 print(f'  {p}')
         else:
             print(f'The feature map of {area_name} is complete ({len(features)} features).')
-        if not examples:
+        if problems or not examples:
             sys.exit(1 if problems else 0)
         write_common(examples)
         groups = build_group_briefs_from_map(area_name, info, features)

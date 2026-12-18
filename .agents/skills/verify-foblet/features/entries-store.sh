@@ -1,15 +1,15 @@
 # Save entries in foblet's own store with foblet set, see them in foblet list, and remove one with foblet rm.
 # touches: internal/cli/entries.go internal/store/store.go internal/entry/entry.go internal/cli/cli.go
 # covers: foblet set, foblet rm, foblet list
-# expects: an entry is saved in the store under its address (README.md: ## `sudo foblet set <address or name> [--username <name>] [--secret-file <file>] [--note-file <file>]`) -> Save address entry
+# expects: an entry is saved in the store under its address (internal/cli/entries.go: set, internal/store/store.go: Set) -> Save address entry
 # expects: set saves the username, secret and note it was given under the address or name, the secret without its trailing line breaks (internal/cli/entries.go: set, internal/store/store.go: Set, internal/entry/entry.go: Normalize) -> Save address entry, Save named entry
 # expects: set, rm refuse a user who is not root (internal/cli/cli.go: needRoot) -> Refuse non-root
-# expects: an entry is removed from the store (README.md: ## `sudo foblet rm <address or name>`) -> Remove entry
+# expects: an entry is removed from the store (internal/cli/entries.go: remove, internal/store/store.go: Remove) -> Remove entry
 # expects: rm removes the entry and says so (internal/cli/entries.go: remove, internal/store/store.go: Remove) -> Remove entry
 # expects: rm of an entry the store does not have says so (internal/cli/entries.go: remove) -> Remove again
 # expects: rm without exactly one address or name prints its usage (internal/cli/entries.go: remove) -> Remove again
-# expects: list prints every entry and where it is (README.md: ## `foblet list`) -> List entries
-# expects: list never prints a username, a secret or a note (README.md:   Prints the address or name of every entry, and where it is. Never a username, a secret or a note.) -> List entries
+# expects: list prints every entry and where it is (internal/cli/entries.go: list, internal/service/service.go: control) -> List entries
+# expects: list never prints a username, a secret or a note (internal/cli/entries.go: list, internal/service/service.go: control) -> List entries
 # expects: list shows the store's entries sorted, read from the store's files (internal/cli/entries.go: list, internal/store/store.go: Keys, internal/store/store.go: read, internal/store/store.go: Open) -> List entries, Remove entry
 # expects: list ignores files in the entries folder that do not end in .json (internal/store/store.go: Keys) -> List entries
 # expects: list and status skip an entry file that is gone by the time it is read, as when foblet rm runs during the call (internal/store/store.go: Keys) -> Entry gone while listed

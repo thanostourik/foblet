@@ -1,7 +1,7 @@
 # Attach files to a Jira issue with foblet jira attachment upload, streamed from disk, and resent when Jira ended the session.
 # touches: internal/cli/jira.go internal/forward/jira.go
 # covers: foblet jira attachment upload
-# expects: upload adds the files to the issue (README.md:   | `attachment upload <key> <file>...` | adds files to the issue |) -> Upload files
+# expects: upload adds the files to the issue (internal/cli/jira.go: upload) -> Upload files
 # expects: attach sends each file as a multipart upload with the X-Atlassian-Token no-check header, its bytes streamed unchanged from disk (internal/cli/jira.go: attach, internal/cli/jira.go: upload) -> Upload files
 # expects: upload says uploaded <file> to <key> as attachment <id> (<n> bytes) for each file, or prints them as JSON with --json (internal/cli/jira.go: upload) -> Upload files, Upload JSON
 # expects: an upload answer whose id and created are numbers is read, and the created time in milliseconds prints as RFC 3339 UTC (internal/cli/jira.go: UnmarshalJSON, internal/cli/jira.go: when) -> Numeric answer

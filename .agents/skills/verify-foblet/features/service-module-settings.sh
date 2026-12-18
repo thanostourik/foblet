@@ -1,9 +1,9 @@
 # Describe a front login in a module file (hosts, login, type), and have foblet module add refuse a file that does not follow the rules.
 # touches: internal/module/module.go
 # covers: foblet module add
-# expects: hosts are the host names behind the sign-in, with :port for a port other than 443, and one host can be in only one module (README.md:   `hosts`: the host names behind the sign-in. Add `:port` for a port other than 443. One host can be in only one module.) -> Add module with hosts, Refuse a host in two modules
-# expects: login is the address or name of the entry that holds the sign-in's username and password (README.md:   `login`: the address or name of the entry that holds the sign-in's username and password.) -> Add module with hosts, Add module with a named login
-# expects: type basic is an HTTP Basic login with every request that goes through the service socket to those hosts (README.md:   `type`: how the sign-in takes them. Only `basic`: as an HTTP Basic login, with every request that goes through the service socket to those hosts.) -> Send requests through the front login
+# expects: hosts are the host names behind the sign-in, with :port for a port other than 443, and one host can be in only one module (internal/module/module.go: Parse, internal/module/module.go: ValidHost) -> Add module with hosts, Refuse a host in two modules
+# expects: login is the address or name of the entry that holds the sign-in's username and password (internal/module/module.go: Parse) -> Add module with hosts, Add module with a named login
+# expects: type basic is an HTTP Basic login with every request that goes through the service socket to those hosts (internal/api/api.go: exchange) -> Send requests through the front login
 # expects: a module file that is not valid TOML is refused with the module's name (internal/module/module.go: Parse) -> Refuse bad module files
 # expects: a setting a module file does not know is refused by name (internal/module/module.go: Parse) -> Refuse bad module files
 # expects: a module file with no [front] section is refused (internal/module/module.go: Parse) -> Refuse bad module files

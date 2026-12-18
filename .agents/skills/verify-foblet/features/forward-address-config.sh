@@ -1,11 +1,11 @@
 # Configure a local address in foblet.toml, apply it, and see it listen on 127.0.0.1 and [::1], move, restart and stop with the file.
 # touches: internal/address/address.go
-# expects: the config file configures the machine, and its address sections are read by the running service (README.md: ## The config file) -> Configure address
-# expects: the config file is written by root, readable by everyone, and holds no secret (README.md:   `/etc/foblet/foblet.toml` is written by root and readable by everyone. It holds no secret.) -> Config file, Configure address
-# expects: [address.<name>] makes one local address, listed by its name (README.md:   `[address.<name>]`: one local address, for a git server over HTTPS. The name is yours to choose.) -> Configure address
-# expects: upstream is the real service the local address sends its requests to (README.md:   `upstream`: the real service, `https://host` or `https://host/path`.) -> Configure address, Listen on loopback
-# expects: port is the local address's port, listened on 127.0.0.1 and [::1] only, written as its own port = <number> line (README.md:   `port`: the port of the local address. It listens on `127.0.0.1` and `[::1]` only. Write it on its own line as `port = <number>`: other tools read these lines.; internal/address/address.go: Start) -> Configure address, Listen on loopback
-# expects: a change of the file takes effect only after foblet apply (README.md:   After every change to the file, run `sudo foblet apply`.) -> Apply after change
+# expects: the config file configures the machine, and its address sections are read by the running service (internal/config/config.go: Load, internal/service/service.go: reload) -> Configure address
+# expects: the config file is written by root, readable by everyone, and holds no secret (internal/cli/install.go: install) -> Config file, Configure address
+# expects: [address.<name>] makes one local address, listed by its name (internal/config/config.go: validate, internal/service/service.go: reload) -> Configure address
+# expects: upstream is the real service the local address sends its requests to (internal/config/config.go: validate) -> Configure address, Listen on loopback
+# expects: port is the local address's port, listened on 127.0.0.1 and [::1] only, written as its own port = <number> line (internal/address/address.go: Start) -> Configure address, Listen on loopback
+# expects: a change of the file takes effect only after foblet apply (internal/cli/apply.go: reloadService) -> Apply after change
 # expects: a listener that cannot open is kept as the address's error and shown by status, while the other loopback listener still serves (internal/address/address.go: Start, internal/address/address.go: Status) -> Port busy
 # expects: apply opens again a listener that failed before, and the error is cleared (internal/address/address.go: Start) -> Port freed
 # expects: a machine without IPv6 still gets the 127.0.0.1 listener, with no error (internal/address/address.go: Start) -> IPv6 off
@@ -15,10 +15,10 @@
 # expects: an address whose configured user changed is stopped and replaced by one for the new user (internal/address/address.go: Same, internal/address/address.go: Stop) -> Replace on new user
 # expects: status lists the address with its local address, upstream and login, and where its login entry is loaded from (internal/address/address.go: Status) -> Configure address
 # expects: status reports a login entry that does not exist (internal/address/address.go: Status) -> Configure address
-# expects: the store is not encrypted: root reads every secret, and format.json says the store is not sealed (README.md:   **Root can read everything foblet holds.** So can anyone who takes the disk out of a machine whose disk is not encrypted, unless the store is sealed: a machine that starts with nobody typing has to keep something on its own disk. A sealed store protects a machine that is switched off. It does not protect against root on a running, unlocked machine, who can read the service's memory.) -> Root reads store
-# expects: foblet documents its limits (README.md: ## Limits) -> Root reads store, Linux only
-# expects: foblet runs on Linux only: a Linux program for a Linux machine (README.md:   **Linux only.** A Windows version is planned. macOS is not.) -> Linux only
-# expects: the Passbolt account must not ask for a second login step (README.md:   **The Passbolt account must not ask for a second login step (MFA).**) -> MFA account refused
+# expects: the store is not encrypted: root reads every secret, and format.json says the store is not sealed (internal/store/store.go: Init) -> Root reads store
+# expects: foblet documents its limits (internal/store/store.go: Init) -> Root reads store, Linux only
+# expects: foblet runs on Linux only: a Linux program for a Linux machine (internal/cli/update.go: fetchProgram) -> Linux only
+# expects: the Passbolt account must not ask for a second login step (internal/source/passbolt/passbolt.go: fetch) -> MFA account refused
 
 name=verify-forward-address-config
 host=verify-forward-address-config.example.com

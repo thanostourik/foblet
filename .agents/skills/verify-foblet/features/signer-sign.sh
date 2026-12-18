@@ -1,10 +1,10 @@
 # Use foblet's signer for ssh, git push, signed commits and any program that wants an SSH agent, and see how it signs.
 # touches: internal/signer/signer.go
 # covers: ssh-agent SignWithFlags
-# expects: the README's Using it section: the programs sign through foblet without a passphrase (README.md: ## Using it) -> Ssh through foblet, Signed commit, Another agent program
-# expects: ssh and git push sign through foblet with no passphrase, though the key has one (README.md:   **`ssh`, `git push`, `scp`:** nothing to do. They sign through foblet with no passphrase.) -> Ssh through foblet
-# expects: git commit -S signs through foblet, with sign_commits every commit is signed, and the user's own user.signingkey wins (README.md:   **Signed commits:** `git commit -S`, or every commit with `sign_commits = true`. To have GitHub or GitLab show them as verified, add `/etc/foblet/signing-key.pub` to your account as a signing key. If your own git config already sets `user.signingkey` to another key, yours wins: remove it to sign through foblet.) -> Signed commit, Own signing key wins, Sign every commit
-# expects: another program signs through the agent when started with SSH_AUTH_SOCK=/run/foblet/ssh.sock (README.md:   **Another program that wants an SSH agent:** start it with `SSH_AUTH_SOCK=/run/foblet/ssh.sock`.) -> Another agent program
+# expects: the README's Using it section: the programs sign through foblet without a passphrase (internal/signer/signer.go: SignWithFlags, internal/cli/apply.go: apply) -> Ssh through foblet, Signed commit, Another agent program
+# expects: ssh and git push sign through foblet with no passphrase, though the key has one (internal/signer/signer.go: SignWithFlags, internal/cli/apply.go: apply) -> Ssh through foblet
+# expects: git commit -S signs through foblet, with sign_commits every commit is signed, and the user's own user.signingkey wins (internal/cli/apply.go: writeGitConfig, internal/cli/apply.go: writeSigningKey) -> Signed commit, Own signing key wins, Sign every commit
+# expects: another program signs through the agent when started with SSH_AUTH_SOCK=/run/foblet/ssh.sock (internal/signer/signer.go: SignWithFlags, internal/service/service.go: serveSigner) -> Another agent program
 # expects: Sign signs with no flags, like a request for the key's own algorithm (internal/signer/signer.go: Sign) -> Sign default
 # expects: a request for an RSA key with no flags is signed with ssh-rsa (internal/signer/signer.go: SignWithFlags) -> Sign RSA flags
 # expects: the rsa-sha2-256 flag signs an RSA key with rsa-sha2-256 (internal/signer/signer.go: SignWithFlags) -> Sign RSA flags

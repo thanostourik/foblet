@@ -1,7 +1,7 @@
 # Read what the running service has loaded with foblet status and foblet list, as the configured user or root, and see others refused.
 # touches: internal/service/service.go
 # covers: control GET /status, control GET /list
-# expects: list and status work for the configured user and for root (README.md:   `list` and `status` work for the configured user and for root.) -> Read as dev and root
+# expects: list and status work for the configured user and for root (internal/service/service.go: allow) -> Read as dev and root
 # expects: status reports the configured user, the store's entry count and that no source is connected (internal/service/service.go: GET /status, internal/service/service.go: current) -> Read as dev and root
 # expects: status shows each module with its login entry and where the entry is loaded from (internal/service/service.go: GET /status, internal/service/service.go: lookup) -> Read as dev and root
 # expects: status shows a module's login entry error when the entry is missing and no password manager is connected (internal/service/service.go: GET /status, internal/service/service.go: lookup) -> Read as dev and root

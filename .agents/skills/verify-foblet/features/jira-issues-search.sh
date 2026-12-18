@@ -1,10 +1,10 @@
 # Search a Jira (self-hosted and Cloud) with foblet jira search, and read the issue lines and the count it prints.
 # touches: internal/cli/jira.go
 # covers: foblet jira search
-# expects: foblet jira runs a command against the Jira named by --url, with the login of that entry and no secret in the command (README.md: ## `foblet jira --url <jira address> [--json] <command>`) -> Search self-hosted, Search Jira Cloud
-# expects: the commands are listed in a table of command and what it does (README.md:   | command | what it does |) -> Search self-hosted
-# expects: the table has a row for each command (README.md:   | --- | --- |) -> Search self-hosted
-# expects: search prints the issues that match, at most 50 unless --max says otherwise (README.md:   | `search <jql> [--max <n>]` | the issues that match, at most 50 unless `--max` says otherwise |) -> Search self-hosted, Search default limit, Limit self-hosted
+# expects: foblet jira runs a command against the Jira named by --url, with the login of that entry and no secret in the command (internal/cli/jira.go: jiraCommand, internal/cli/jiraclient.go: jiraHTTPClient) -> Search self-hosted, Search Jira Cloud
+# expects: the commands are listed in a table of command and what it does (internal/cli/jira.go: jiraCommand) -> Search self-hosted
+# expects: the table has a row for each command (internal/cli/jira.go: jiraCommand) -> Search self-hosted
+# expects: search prints the issues that match, at most 50 unless --max says otherwise (internal/cli/jira.go: search) -> Search self-hosted, Search default limit, Limit self-hosted
 # expects: search prints one line per issue with its key, status, type, assignee and summary, in the order Jira answers (jira.go: search, jira.go: lineOf, jira.go: named) -> Search self-hosted
 # expects: an unassigned issue shows "-" and an assigned one its display name and username (jira.go: userOf, jira.go: String) -> Search self-hosted
 # expects: a tab or line break in a summary prints as a space (jira.go: cell) -> Search self-hosted

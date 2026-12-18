@@ -1,12 +1,12 @@
 # Wire ssh and the signer to the config file with foblet apply: ssh config, ssh-keygen script, signing key, service reload.
 # touches: internal/cli/apply.go internal/cli/install.go
 # covers: foblet apply
-# expects: ssh_config.d/50-foblet.conf makes ssh use the signer for the configured user only (README.md:   `/etc/ssh/ssh_config.d/50-foblet.conf`: makes `ssh` use the signer, for the configured user only. This also covers `git` over SSH, `scp` and `rsync`.) -> Apply with keys, ssh uses the signer, Change user
-# expects: the ssh-keygen script is three lines, runs ssh-keygen with the signer for the configured user only (README.md:   `/usr/local/lib/foblet/ssh-keygen`: a three-line script that git calls to sign. It runs `ssh-keygen` with the signer, for the configured user only.) -> Apply with keys, Sign through the script
-# expects: signing-key.pub holds the public half of the first key in [ssh] keys (README.md:   `/etc/foblet/signing-key.pub`: the public half of the first key in `[ssh] keys`.; internal/cli/apply.go: writeSigningKey) -> Apply with keys, First key
-# expects: apply tells the running service to read the config file again (README.md:   Then it tells the running service to read the config file again.; internal/cli/apply.go: reloadService) -> First key
-# expects: when the first key cannot be loaded, apply wires everything else, says why and exits with an error, and leaves the git signing settings out (README.md:   If the first SSH key cannot be loaded yet, `apply` wires everything else, says why, and leaves the git signing settings out. Run it again once `foblet status` shows the key. If an earlier run already saved the public half of that same key, the signing settings stay as they were.) -> Key not loaded
-# expects: when an earlier run saved the public half of that same key, apply keeps the file and the signing settings (README.md:   If the first SSH key cannot be loaded yet, `apply` wires everything else, says why, and leaves the git signing settings out. Run it again once `foblet status` shows the key. If an earlier run already saved the public half of that same key, the signing settings stay as they were.) -> Saved key stays
+# expects: ssh_config.d/50-foblet.conf makes ssh use the signer for the configured user only (internal/cli/apply.go: apply) -> Apply with keys, ssh uses the signer, Change user
+# expects: the ssh-keygen script is three lines, runs ssh-keygen with the signer for the configured user only (internal/cli/apply.go: apply) -> Apply with keys, Sign through the script
+# expects: signing-key.pub holds the public half of the first key in [ssh] keys (internal/cli/apply.go: writeSigningKey) -> Apply with keys, First key
+# expects: apply tells the running service to read the config file again (internal/cli/apply.go: reloadService) -> First key
+# expects: when the first key cannot be loaded, apply wires everything else, says why and exits with an error, and leaves the git signing settings out (internal/cli/apply.go: writeSigningKey) -> Key not loaded
+# expects: when an earlier run saved the public half of that same key, apply keeps the file and the signing settings (internal/cli/apply.go: writeSigningKey) -> Saved key stays
 # expects: when the first key cannot be loaded, a saved file of another key is removed (internal/cli/apply.go: writeSigningKey) -> Key not loaded
 # expects: apply with no key in [ssh] keys removes the ssh config, the script and the signing key file (internal/cli/apply.go: keep, internal/cli/apply.go: writeSigningKey) -> Empty keys
 # expects: removing a file that is already gone is no error (internal/cli/install.go: removeFile) -> Empty keys

@@ -1,7 +1,7 @@
 # Change an issue's summary, description and fields with foblet jira edit, and add comments with foblet jira comment, as plain text through Jira's API version 2.
 # touches: internal/cli/jira.go
 # covers: foblet jira edit, foblet jira comment
-# expects: edit changes fields (README.md:   | `edit <key> [--summary <text>] [--description <text>] [--field <id>=<value>]...` | changes fields |) -> Edit fields
+# expects: edit changes fields (internal/cli/jira.go: edit) -> Edit fields
 # expects: edit sends the summary, the description and every --field in one change, and says "updated <key>" (internal/cli/jira.go: edit) -> Edit fields
 # expects: a --field value that is JSON is sent as JSON, any other value as text (internal/cli/jira.go: fieldFlag) -> Edit fields
 # expects: a --field without <id>=<value>, or with an empty id, is refused (internal/cli/jira.go: fieldFlag) -> Refuse bad edit
@@ -10,12 +10,12 @@
 # expects: edit with no --summary, --description or --field is refused (internal/cli/jira.go: edit) -> Refuse bad edit
 # expects: edit without exactly one issue key prints its usage (internal/cli/jira.go: edit) -> Refuse bad edit
 # expects: with --json, edit and comment print JSON instead of plain text (internal/cli/jira.go: print) -> Edit as JSON, Comment as JSON
-# expects: comment adds a comment (README.md:   | `comment <key> <text>` | adds a comment |) -> Add comment
+# expects: comment adds a comment (internal/cli/jira.go: comment) -> Add comment
 # expects: comment posts the text to the issue and says "added comment <id> to <key>" (internal/cli/jira.go: comment) -> Add comment
 # expects: a comment text given as "-" is read from standard input (internal/cli/jira.go: text, internal/cli/jira.go: comment) -> Comment from stdin
 # expects: a comment that is empty or only blanks is refused (internal/cli/jira.go: comment) -> Refuse empty comment
 # expects: comment without exactly one key and one text prints its usage (internal/cli/jira.go: comment) -> Refuse empty comment
-# expects: Issues are read and written through Jira's API version 2, which takes descriptions and comments as plain text (README.md:   Issues are read and written through Jira's API version 2, which takes descriptions and comments as plain text (Jira's wiki markup).) -> Send plain text through API v2
+# expects: Issues are read and written through Jira's API version 2, which takes descriptions and comments as plain text (internal/cli/jira.go: issuePath) -> Send plain text through API v2
 
 host=jira-issues-edit-comment.example.com
 cloud=jira-issues-edit-comment.atlassian.net

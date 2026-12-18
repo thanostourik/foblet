@@ -1,8 +1,8 @@
 # Check what foblet has loaded and what is wrong with foblet status, which exits with 1 when something is wrong.
 # touches: internal/cli/status.go internal/service/service.go
 # covers: foblet status
-# expects: status shows what is loaded, what is missing, and why (README.md: ## `foblet status`) -> Fresh status, Modules and addresses, Problems found
-# expects: status exits with 1 when something is wrong, so a script can check it (README.md:   Shows what is loaded, what is missing, and why. It exits with 1 when something is wrong, so a script can check it.) -> Problems found, Store unreadable, Passbolt fetch failed, Passbolt never answered, Service not running
+# expects: status shows what is loaded, what is missing, and why (internal/cli/status.go: status) -> Fresh status, Modules and addresses, Problems found
+# expects: status exits with 1 when something is wrong, so a script can check it (internal/cli/status.go: status) -> Problems found, Store unreadable, Passbolt fetch failed, Passbolt never answered, Service not running
 # expects: status prints the configured user, an empty store, no Passbolt, no ssh keys, no modules and no addresses on a fresh install, and exits 0 (status.go: status) -> Fresh status
 # expects: status counts the store's entries, "1 entry" for one and "N entries" for more (status.go: status, status.go: entries) -> Count entries
 # expects: status shows an ssh key that is loaded with the entry it came from, its type and fingerprint (status.go: status) -> SSH key loaded
