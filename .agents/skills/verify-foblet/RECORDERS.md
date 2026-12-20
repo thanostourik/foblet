@@ -6,10 +6,16 @@ features. Run every command from the repository root. Read nothing outside it: a
 checkout's recipes are not this project's. The one exception is a companion repo, where the
 app's source is in the app checkouts (`$APP_<NAME>` when it is set, else the clone of each
 repo in `<skill>/apps` next to this repo's main clone). Below, `<skill>` is the folder that
-holds this file, such as `.agents/skills/verify-shop`.
+holds `RECORDERS.md`, such as `.agents/skills/verify-shop`.
 
-Write every file with your file-writing tool, never with `cat` in the shell. A `cat` that
-gets no input waits until the shell tool gives up, five minutes later.
+- Batch independent commands, reads and writes in one turn. Limit output to what you need.
+- Read each file once unless the steps ask for another read. Open a file already in
+  the brief only for omitted or changed content.
+- Use your file tools to write and edit files. Never write files with `cat` in the shell.
+- When the shell tool supports a time limit, set it to two minutes for calls that run
+  neither `bin/verify` nor `bin/finish`. Investigate timeouts before retrying. Never chain
+  another command after one that can hang.
+- Skip commentary between tool calls. Return only the result lines your task requests.
 
 ## Plan an area
 
@@ -74,12 +80,10 @@ and When a drive fails sections of `<skill>/SKILL.md`, `<skill>/PROJECT.md`, the
 recipe and the source of the project's helpers. The second holds your group's feature map,
 their `# covers:` and `# touches:` hints, full assigned expectation lines, the complete
 source of every assigned function (with decorators), referenced constants and schemas, and
-the bodies of cited tests. Every turn you take sends your whole context again, so batch
-reads, writes and drives. The features of your group are yours; other recorders work on the
-rest of the area at the same time, sharing what they learn in `<skill>/.cache/traps.txt`.
+the bodies of cited tests. Other recorders work on the rest of the area at the same time,
+sharing what they learn in `<skill>/.cache/traps.txt`.
 
-1. Read nothing those two files hold a second time: no helper, no cited function, no cited
-   test, not the example. Read `<skill>/.cache/traps.txt` when it exists, and extra source
+1. Read `<skill>/.cache/traps.txt` when it exists, and extra source
    only if the brief lists an omitted/unfound citation or a needed helper function, every
    range in one call.
 2. Look at the real app only where needed. If `<skill>/.cache/snapshots/<area>/` already
@@ -94,7 +98,7 @@ rest of the area at the same time, sharing what they learn in `<skill>/.cache/tr
    other phone drive is running and the phone side is up). Call the API once with the
    project's API helper for any response shape not clear from the brief.
 3. Write **all** recipes of your group, `<skill>/features/<feature>.sh`, in **one turn**
-   (parallel Write calls) before driving any of them.
+   before driving any of them.
    - Write the planned behavior and step exactly, with the production file and
      function in parentheses before the arrow. Keep test and doc names out of
      recipes. Use the enclosing named component for inline handlers.
@@ -112,12 +116,12 @@ rest of the area at the same time, sharing what they learn in `<skill>/.cache/tr
      feature `# alone` only when it genuinely restarts or breaks a shared service for
      other features.
 4. Drive all your features together once: `<skill>/bin/verify <feature> <feature> ...`.
-   Fix all failing recipes together in one turn (parallel Edit calls) rather than one at a
-   time. After that, drive only the recipes you edited, together in one call, until each
-   passes. A failing feature's line comes with the end of its log and evidence excerpts:
-   open a log or evidence file only when that is not enough. Review the profile on the
-   first drive. Use the slowest step and call counts to remove redundant setup, launches,
-   navigation and waits. Keep each actor isolated and wait for the state the action
+   Fix all failing recipes together in one turn. Then drive only the recipes you edited,
+   together in one call, until each passes. A failing feature's line includes the end
+   of its log and evidence excerpts. Open a log or evidence file only when that is
+   not enough. Review the profile on the first drive. Use the slowest step and call
+   counts to remove redundant setup, launches, navigation and waits.
+   Keep each actor isolated and wait for the state the action
    produces. Compare the next drive with the first and keep only measured improvements
    that preserve every check and its evidence.
 5. Run `<skill>/bin/finish <feature> <feature> ...` with all your features. Run no lint and
@@ -183,9 +187,6 @@ record the area again.
   to the traps file first. When the file already announces a helper for the same job,
   build none of your own. Do your other work, read the file again, and use that helper once
   its `helper bin/<name>:` line is there.
-- A command you typed by hand that stops at its time limit means something hangs. Find
-  out what before you run it again, and put no further command behind one that can hang:
-  three commands of 60 s in one call cost three minutes.
 - The environment is already up and shared. Never run `verify up`, `down` or `all`,
   `launch.sh`, `cleanup.sh`, or anything that stops containers or closes browser sessions
   other than your own feature's.
@@ -196,10 +197,7 @@ record the area again.
   its summary. Never end your turn while a drive runs.
 - Stop a feature after 5 runs, and report it blocked with its last summary line.
 - Run every command you type by hand under `timeout 60`, except `bin/verify` and `pw.sh`,
-  which stop themselves: a probe, a helper, a script. A command that never returns
-  otherwise costs five minutes. When your shell tool takes a time limit of its own, also
-  give every call that runs no drive 2 minutes: a command that waits for input, such as a
-  `cat` with no file, is not stopped by the `timeout` in front of another command.
+  which stop themselves. This applies to probes, helpers and scripts.
 - Follow "When a drive fails" for the defect id, final step and exact
   `known_failure` condition. Never weaken or drop the assertion.
 - A helper can have a defect, or a helper or stub cannot yet return the data or the failure
