@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# finish <feature> ...: a recorder's closing checks in one call. It lints the features, rejects invalid not-driven
-# reasons, drives them once together with up to three fast non-alone features other recorders reported passed, and
-# lists what each feature's area still leaves uncovered. Exits 1 when lint fails or a named feature fails.
-# Shipped by create-project-verification-skill.
 set -uo pipefail
 skill=$(cd "$(dirname "$0")/.." && pwd)
 (($#)) || { echo "usage: finish <feature> ..." >&2; exit 2; }
@@ -33,43 +29,12 @@ if ((${#bad_reasons[@]})); then
   printf '  %s\n' "${bad_reasons[@]}"
 fi
 
-needed_parts=()
-for feature in "$@"; do
-  file=$skill/features/$feature.sh
-  [[ -f "$file" ]] || continue
-  part=$(sed -n 's/^# needs:[[:space:]]*//p' "$file")
-  [[ -n "$part" ]] && needed_parts+=("$part")
-done
-
-others=()
-while read -r feature; do
-  file=$skill/features/$feature.sh
-  [[ " $* " == *" $feature "* || ! -f "$file" ]] && continue
-  grep -q '^# alone' "$file" && continue
-  part=$(sed -n 's/^# needs:[[:space:]]*//p' "$file")
-  [[ -n "$part" && " ${needed_parts[*]:-} " != *" $part "* ]] && continue
-  secs=$(cat "$cache/drive/$feature/seconds" 2> /dev/null || echo 0)
-  [[ "$secs" =~ ^[0-9]+$ ]] && ((secs > 30)) && continue
-  others+=("$feature")
-  ((${#others[@]} == 3)) && break
-done < <(sed -n 's/^\([a-z0-9-]*\): passed.*/\1/p' "$cache"/results/*.txt 2> /dev/null | shuf)
-
-echo "== drive with ${others[*]:-no other feature yet}"
-out=$("$skill/bin/verify" "$@" "${others[@]}" 2>&1)
-status=0
+echo "== drive"
+out=$("$skill/bin/verify" "$@" 2>&1)
+status=$?
 summary=$(sed -n '/^Summary/,$p' <<< "$out")
 [[ -n "$summary" ]] || summary=$(tail -n 20 <<< "$out")
-while IFS= read -r line; do
-  feature=${line%%:*}
-  if [[ " $* " == *" $feature "* ]]; then
-    echo "$line"
-    [[ "$line" == "$feature: pass"* || "$line" == "$feature: known failure"* ]] || status=1
-  elif [[ " ${others[*]} " == *" $feature "* ]]; then
-    [[ "$line" == "$feature: pass"* ]] || echo "(another recorder's) $line"
-  elif [[ "$line" != Evidence:* ]]; then
-    echo "$line"
-  fi
-done <<< "$summary"
+echo "$summary"
 
 ((${#bad_reasons[@]})) && status=1
 if ((status != 0)); then
@@ -86,6 +51,7 @@ for area in "${areas[@]}"; do
   echo "== uncovered $area"
   shared=$(grep -v -E "^(split: )?$area:" "$cache/areas.txt" | sed 's/.*files://' | tr ' ' '\n' | sort -u)
   theirs=()
+  uncovered=$("$skill/bin/verify" uncovered "$area") || exit 1
   while IFS= read -r line; do
     file=$(sed -n 's/^  action: .* (\(.*\))$/\1/p' <<< "$line")
     if [[ -n "$file" ]] && grep -qxF "$file" <<< "$shared"; then
@@ -93,7 +59,7 @@ for area in "${areas[@]}"; do
     else
       echo "$line"
     fi
-  done < <("$skill/bin/verify" uncovered "$area" 2>&1)
+  done <<< "$uncovered"
   ((${#theirs[@]})) && echo "  In files another area lists too, yours only behind your own entry points: $(IFS=,; echo "${theirs[*]}")"
 done
 exit "$status"

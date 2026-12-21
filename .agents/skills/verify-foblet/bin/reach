@@ -422,6 +422,73 @@ def check_changes(work, base):
             print(feature)
 
 
+def definition(lines, start):
+    end = start + 1
+    while end < len(lines) and (not lines[end].strip() or indent(lines[end]) > indent(lines[start])):
+        end += 1
+    return lines[start:end + 1] if end == len(lines) or CLOSING.match(lines[end]) else lines[start:end]
+
+
+def handler(lines, name):
+    positions = [i for i, line in enumerate(lines) if name in line and defines(lines, i, name)]
+    if positions:
+        return definition(lines, positions[0]) if len(positions) == 1 else None
+    code = "\n".join(line.strip() for line in lines)
+    bindings = []
+    for match in re.finditer(r"on(?:Press|Click)=\{", code):
+        depth = 1
+        for index in range(match.end(), len(code)):
+            depth += (code[index] == "{") - (code[index] == "}")
+            if not depth:
+                body = code[match.end():index]
+                if name.endswith(" button"):
+                    label = re.search(r">\s*([^<>\s][^<>]*?)\s*<", code[index + 1:index + 500])
+                    if label and label[1].strip() == name[:-7]:
+                        bindings.append(body)
+                elif re.search(r"\b" + re.escape(name) + r"\b", body):
+                    bindings.append(body)
+                break
+    if len(bindings) != 1:
+        return None
+    body, = bindings
+    for symbol in sorted(set(re.findall(r"[A-Za-z_$][\w$]*", code_of(body))) - KEYWORDS):
+        local = [i for i, line in enumerate(lines) if symbol in line and defines(lines, i, symbol)]
+        if len(local) > 1:
+            return None
+        if local:
+            bindings.extend(definition(lines, local[0]))
+    return bindings
+
+
+def compare_gaps(work):
+    previous = set((work / "inherited").read_text().splitlines())
+    changed = set((work / "changed").read_text().splitlines())
+    for row in (work / "uncovered").read_text().splitlines():
+        kind, name, file = row.split("\t", 2)
+        if kind == "expectation":
+            continue
+        if row not in previous:
+            print(row)
+            continue
+        if file not in changed:
+            continue
+        if kind == "entry point":
+            print("Inherited gap:", row, file=sys.stderr)
+            continue
+        prefix, path = split(file)
+        folder = work / ("app-" + prefix[:-1] if prefix else "base")
+        old = folder / path
+        before = handler(old.read_text(errors="replace").split("\n"), name) if old.is_file() and kind == "action" else None
+        if before and before == handler(read(prefix, path), name):
+            print("Inherited gap:", row, file=sys.stderr)
+        else:
+            print(row)
+
+
+if sys.argv[1] == "--gaps":
+    compare_gaps(pathlib.Path(sys.argv[2]))
+    sys.exit()
+
 if sys.argv[1:] == ["--legacy"]:
     for feature, cited in citations:
         if any(TESTS.search(file) or file.lower().endswith(PROSE) for file, _ in sources(cited)):

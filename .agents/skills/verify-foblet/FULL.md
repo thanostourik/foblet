@@ -32,7 +32,7 @@ gives.
    fresh repair recorders for any feature that still fails until none is left.
 5. Run `verify all` once more, with no `--jobs`, as the final proof (the Done rule). A
    feature that fails there almost always fails only under full load. Send it back to its
-   recorder to fix and run `bin/finish`. When every repair is back, drive all repaired
+   recorder to fix. When every repair is back, drive all repaired
    features together with 15 to 20 other features once to confirm they hold under load, then
    run the next final `verify all`, until each feature passes in a final `verify all` or
    fails at its known failure. Then run `verify uncovered`: nothing is left uncovered, and
@@ -82,8 +82,8 @@ pass one example per driven surface when the project has more than one, such as 
 example and a phone example) in one call: it validates each map, writes
 `.cache/brief/common.md` and one brief per group file, and prints the groups heaviest first.
 When the environment is up, start one recorder
-per group file, every group at once, in that heaviest-first order. Their feature runs wait
-in the machine's queue, so they need no limit of their own. In T3 Code use `delegate_task`
+per group file, every group at once, in that heaviest-first order. Recorders only write recipes and helpers.
+Wait for the entire batch before probing, checking or reviewing. In T3 Code use `delegate_task`
 with `mode: "async"`. Otherwise use your tool's own background subagent: the agent type
 `verify-recorder` when your tool lists it. Give each the provider, model and effort chosen
 for this run: the session's, unless the user or the skill that sent you here chose others.
@@ -149,9 +149,13 @@ completion notice: notices can be lost. Do not open result files one by one: run
 `bin/brief --collect` in one call to read all finished results, see `verify uncovered` for
 every completed area, and collect traps, product defects, dead code and timers together:
 
-- `bin/finish` already lints and flags invalid not-driven reasons before a recorder returns.
-  When `bin/brief --collect` reports uncovered items or invalid not-driven reasons for a
-  completed area, batch them into fresh repair recorders (`bin/brief --repair`). A behavior
+- After all writers return, gather requested probes and exercise changed helpers
+  from cold start. For new recordings run `bin/finish <written features...>` once
+  for the batch. It lints, flags invalid reasons, drives the recipes together and
+  lists gaps. Check its exit status and summary before reporting passes. For repairs
+  use the calling workflow's combined drive instead, after lint and coverage checks.
+  Wait for all checks before the next edit. Send failed features, missing steps
+  and invalid reasons to fresh repair recorders (`bin/brief --repair`). A behavior
   that needs a recipe of its own goes to a new recorder: add it to the area's map, run
   `bin/brief` for it and start the recorder. Held until the first `verify all`, these start
   a rework round that every other step then waits for.
