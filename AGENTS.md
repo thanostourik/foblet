@@ -6,9 +6,11 @@ Before calling work on foblet complete, verify it with
 [verify-foblet](.agents/skills/verify-foblet/SKILL.md). Run
 `.agents/skills/verify-foblet/bin/verify up`. For a bug, drive the feature that shows it
 before the fix, and see it fail. Update the recipes for behavior the change adds, alters
-or removes. Drive only that feature until it passes. Then run `verify affected` once,
-drive by name the features it lists that your change alters, fix failures, and run
-`verify down` at the end. `verify affected` skips validated reference-only edits and drives changed recipes and the
+or removes. Drive only the changed behavior while working. Finish each drive
+before editing or reviewing. Wait for every reviewer before editing or driving.
+The outer caller owns one final regression after all reviews and simplification.
+Inspect `verify affected --dry`, then run `verify affected` once with any extra
+`--include <feature>` choices. Resolve failures and run `verify down` at the end. `verify affected` skips validated reference-only edits and drives changed recipes and the
 features that check the code it edited. Run `verify all` only when asked. A refactor is
 verified too, even though it is meant to change no behavior.
 

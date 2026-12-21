@@ -21,9 +21,9 @@ for container in "$VERIFY_PREFIX-db" "$VERIFY_PASSBOLT" "$VERIFY_VAULTWARDEN" "$
   owned "$container" || { echo "doctor: $container is missing or not labeled $label" >&2; exit 1; }
   [[ "$(docker inspect -f '{{.State.Running}}' "$container")" == true ]] || { echo "doctor: $container is not running" >&2; exit 1; }
 done
-retry "the stub's admin port does not answer" docker exec "$VERIFY_STUB" curl -sf --max-time 30 -o /dev/null http://127.0.0.1:8080/requests/doctor
-retry "Passbolt does not answer" docker exec "$VERIFY_STUB" curl -sf --max-time 30 -o /dev/null https://passbolt.example.com/healthcheck/status.json
-retry "Vaultwarden does not answer" docker exec "$VERIFY_STUB" curl -sf --max-time 30 -o /dev/null https://vault.example.com/alive
+retry "the stub's admin port does not answer" docker exec "$VERIFY_STUB" curl -fsS --max-time 4 -o /dev/null http://127.0.0.1:8080/requests/doctor
+retry "Passbolt does not answer" docker exec "$VERIFY_STUB" curl -fsS --max-time 4 -o /dev/null https://passbolt.example.com/healthcheck/status.json
+retry "Vaultwarden does not answer" docker exec "$VERIFY_STUB" curl -fsS --max-time 4 -o /dev/null https://vault.example.com/alive
 [[ -s "$VERIFY_RUN_DIR/data/passbolt/verify-admin@example.com.key" ]] || { echo "doctor: the Passbolt admin account is missing" >&2; exit 1; }
-"$VERIFY_RUN_DIR/foblet" version > /dev/null || { echo "doctor: the run's foblet does not run" >&2; exit 1; }
+docker run --rm --label "$label" --network none -v "$VERIFY_RUN_DIR/foblet:/foblet:ro" --entrypoint /foblet "$VERIFY_IMAGE" version > /dev/null || { echo "doctor: the run's foblet does not run" >&2; exit 1; }
 echo "doctor: ok"

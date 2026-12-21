@@ -4,7 +4,7 @@
 #                           a second up restarts the app, unless every file changed since the last one is a recipe or under a folder the skill's reloads file lists
 # verify down               remove the run's environment and its lanes (cleanup.sh)
 #                           the main copy runs the app on its dev server; VERIFY_APP=build at the first up runs the production build; all and lanes always run the production build
-# verify affected [--dry]   drive the features whose recipe a change against the default branch edited, and the five closest features with an expects line that cites the code it edited, but none that passed on this code already; list the features one use from that code, and name the ones farther away; --base <ref> picks another base; fails while the change adds entry points or actions no recipe covers; ends with the expects lines the change marked not driven
+# verify affected [--dry]   drive the features whose recipe a change against the default branch edited, and all features with an expects line that cites the code it edited, but none that passed on this code already; list the features one use from that code, and name the ones farther away; --base <ref> picks another base; fails while the change adds entry points or actions no recipe covers; ends with the expects lines the change marked not driven
 # verify all [--failed]     drive every feature on the production build: it brings the run up on it, first removing a run on the dev server
 #                           --failed drives only the features the last all did not pass, plus those whose recipe changed since
 # verify <feature>...       drive those features; before a feature with '# needs: <part>' it runs bin/start-<part>.sh, outside the feature's deadline
@@ -22,7 +22,7 @@ set -uo pipefail
 skill=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$skill/../../.." && pwd)
 cache=$skill/.cache
-max_jobs="" deadline=180 budget=45 nearest=5 base="" dry="" lanes=""
+max_jobs="" deadline=180 budget=45 base="" dry="" lanes=""
 
 args=()
 while (($#)); do
@@ -172,13 +172,44 @@ fingerprint() {
 
 changed_since() { comm -3 <(sort -u "$1") <(sort -u "$2") | sed -e 's/^\t//' -e 's/^[0-9a-f]*  //' | sort -u; }
 
-# One id for what a feature's result depends on, from a fingerprint file: every file of every checkout but the
-# other features' recipes. It is the same after a commit, and another after an edit.
+skill_rel=${skill#"$root"/}
+
 state_of() {
-  { grep -v -F "  $skill_rel/features/" "$2"; grep -F "  $skill_rel/features/$1.sh" "$2"; } | sha1sum | cut -d ' ' -f 1
+  local feature=$1 file=$skill/features/$1.sh
+  {
+    cat "$cache/app-mode" 2>/dev/null || echo dev
+    awk -v folder="$skill_rel/features/" -v self="$skill_rel/features/$feature.sh" '
+      FILENAME == ARGV[1] {
+        if (!/^#/) body=1
+        if (body) next
+        if (/^# expects:/) citations=citations $0
+        if (/^# independent:/) for (i=3; i<=NF; i++) skip[$i]
+        if (/^# touches:/) for (i=3; i<=NF; i++) keep[$i]
+        next
+      }
+      {
+        path=substr($0,43)
+        if (index(path,folder)==1 && path!=self) next
+        name=path
+        sub(/^.*\//, "", name)
+        if (path in skip && !(path in keep) && !index(citations,name) && path !~ /(^|\/)\.agents\//) print path
+        else print
+      }' "$file" "$2" | LC_ALL=C sort
+  } | sha1sum | cut -d ' ' -f 1
 }
 
-skill_rel=${skill#"$root"/}
+proof_of() {
+  (cd "$cache/evidence/$1" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha1sum)
+}
+
+record_pass() {
+  local feature=$1
+  [[ -n $(find "$cache/evidence/$feature" -type f -size +0c -print -quit) ]] || return 1
+  mkdir -p "$work/passes" || return 1
+  {
+    state_of "$feature" "$2" && git rev-parse HEAD && proof_of "$feature"
+  } > "$work/manifest" && mv "$work/manifest" "$work/passes/$feature"
+}
 
 naming() {
   local IFS='|'
@@ -236,20 +267,18 @@ undriven() {
 }
 
 select_affected() {
-  local file feature left traced=""
-  awk 'FNR == 1 { feature = FILENAME; sub(/.*\//, "", feature); sub(/[.]sh$/, "", feature) }
-    /^# touches:/ { count = split(substr($0, 11), paths, /[ \t]+/); for (i = 1; i <= count; i++) if (paths[i] != "") print feature "\t" paths[i] }' "$skill"/features/*.sh > "$work/touches" 2> /dev/null
+  local file feature left
+  touch "$work/include"
   : > "$work/affected"
   : > "$work/candidates"
   : > "$work/sources"
   : > "$work/reach"
   : > "$work/new"
-  : > "$work/spare"
   : > "$work/references"
   if [[ -x "$skill/bin/entrypoints.sh" ]]; then
     uncovered_items > "$work/uncovered" || return 1
   fi
-  if [[ "$command" == affected && -x "$skill/bin/reach" ]] && command -v python3 > /dev/null; then
+  if [[ "$command" == affected ]]; then
     local merge
     merge=$(merge_base "$root") || return 1
     "$skill/bin/reach" --changes "$work" "$merge" > "$work/references" || return 1
@@ -269,17 +298,11 @@ select_affected() {
     esac
   done < "$work/changed"
   sort -u -o "$work/affected" "$work/affected"
-  if [[ -s "$work/sources" && -x "$skill/bin/reach" ]] && command -v python3 > /dev/null; then
-    source_ranges > "$work/ranges" && "$skill/bin/reach" "$work/ranges" > "$work/reach" && traced=1
+  if [[ -s "$work/sources" ]]; then
+    source_ranges > "$work/ranges" || return 1
+    "$skill/bin/reach" "$work/ranges" > "$work/reach" || return 1
   fi
-  if [[ -z "$traced" ]]; then
-    awk -F '\t' -v candidates="$work/candidates" -v reach="$work/reach" '
-      FILENAME == ARGV[1] { features[$2] = features[$2] " " $1; next }
-      !($0 in features) { print "quiet\t" $0 >> reach; next }
-      { count = split(features[$0], names, " "); for (i = 1; i <= count; i++) print $0 "\t" names[i] >> candidates }' "$work/touches" "$work/sources"
-  fi
-  awk -F '\t' -v nearest="$nearest" -v spare="$work/spare" 'FILENAME == ARGV[1] { changed[$0]; next }
-    $1 == "direct" && !($2 in changed) && !seen[$2]++ { if (++count > nearest) print $2 > spare; else print $2 }' "$work/affected" "$work/reach" > "$work/checks"
+  awk -F '\t' '$1 == "direct" { print $2 }' "$work/reach" > "$work/checks"
   if [[ -s "$work/affected" ]]; then
     echo "Changed recipes:"
     sed 's/^/  /' "$work/affected"
@@ -290,8 +313,8 @@ select_affected() {
     echo "Check the edited code (an '# expects:' line cites it; driven with the changed recipes):"
     awk -F '\t' 'FILENAME == ARGV[1] { wanted[$0]; next } $1 == "direct" && ($2 in wanted) { print "  " $2 ": " $3 }' "$work/checks" "$work/reach"
   fi
-  [[ -s "$work/spare" ]] && printf '%s\n  %s\n' "Cite the edited code too, not driven (the $nearest above share more words with the edit):" "$(paste -s -d ' ' "$work/spare")"
-  cat "$work/affected" "$work/checks" > "$work/driven"
+  [[ ! -s "$work/include" ]] || echo "Explicitly included: $(sort -u "$work/include" | paste -sd ' ')"
+  cat "$work/affected" "$work/checks" "$work/include" | awk '!seen[$0]++' > "$work/driven"
   awk -F '\t' 'FILENAME == ARGV[1] { driven[$0]; next } $1 == "caller" && $6 == 1 && !($2 in driven) { print "  " $2 ": " $3 " uses " $4; count = split($5, checks, " [|] "); for (i = 1; i <= count; i++) print "      checks: " checks[i] }' "$work/driven" "$work/reach" > "$work/lines"
   if [[ -s "$work/lines" ]]; then
     echo "One use from the edited code, not driven (closest to the edit first; drive a feature only when a line under it is a result your change alters):"
@@ -311,11 +334,7 @@ select_affected() {
   fi
   awk -F '\t' 'FILENAME == ARGV[1] { driven[$0]; next } !($2 in driven) && !seen[$0]++ { list[$1] = list[$1] " " $2 } END { for (file in list) print "  " file ":" list[file] }' "$work/driven" "$work/candidates" | sort > "$work/lines"
   if [[ -s "$work/lines" ]]; then
-    if [[ -n "$traced" ]]; then
-      echo "Use a changed helper, not driven (drive one for each call of it the change altered):"
-    else
-      echo "Candidates, not driven (they list a changed file or use a changed helper; drive by name only those whose steps check what the edited code does):"
-    fi
+    echo "Use a changed helper, not driven (drive one for each call of it the change altered):"
     cat "$work/lines"
   fi
   if grep -q '^loose' "$work/reach"; then
@@ -327,12 +346,46 @@ select_affected() {
     sed -n 's/^quiet\t/  /p' "$work/reach"
   fi
   [[ -x "$skill/bin/entrypoints.sh" ]] || return 0
-  awk -F '\t' 'FILENAME == ARGV[1] { changed[$0]; next } $1 != "expectation" && ($3 in changed)' "$work/changed" "$work/uncovered" > "$work/new"
+  if [[ -s "$work/uncovered" && $command == affected ]]; then
+    compare_coverage || return 1
+  fi
   if [[ -s "$work/new" ]]; then
-    echo "In changed files, covered by no recipe (give each a step and an '# expects:' line, or an '# expects:' line marked not driven):"
+    echo "New, changed or unresolved gaps (give each a step and an '# expects:' line, or an '# expects:' line marked not driven):"
     awk -F '\t' '{ print "  " $1 ": " $2 " (" $3 ")" }' "$work/new"
   fi
 }
+
+base_tree() {
+  local repo=$1 destination=$2 merge
+  merge=$(merge_base "$repo") || return 1
+  git clone --quiet --shared --no-checkout -- "$repo" "$destination" || return 1
+  git -C "$destination" update-ref --no-deref HEAD "$merge" || return 1
+  git -C "$destination" read-tree "$merge" || return 1
+  git -C "$repo" archive "$merge" -- . ":!$skill_rel/bin" ':!.env*' ':!**/.env*' ':!**/application-local.*' | tar -xf - -C "$destination"
+}
+
+compare_coverage() (
+  local original=$skill previous=$work/base name variable
+  base_tree "$root" "$previous" || return 1
+  (
+    if [[ -f "$skill/apps" ]]; then
+      while read -r name _; do
+        [[ -n "$name" ]] || continue
+        variable=$(app_variable "$name")
+        [[ -n "$base" ]] && ! has_base "${!variable}" && continue
+        base_tree "${!variable}" "$work/app-$name" || return 1
+        export "$variable=$work/app-$name"
+      done < "$skill/apps"
+    fi
+    cd "$previous" || exit 1
+    root=$previous skill=$previous/$skill_rel cache=$work/empty work=$work/old
+    export VERIFY_ROOT=$root VERIFY_SKILL=$skill
+    mkdir -p "$work" "$skill/bin" "$skill/features" || exit 1
+    cp -R "$original/bin/." "$skill/bin/" || exit 1
+    uncovered_items
+  ) > "$work/inherited" || return 1
+  "$original/bin/reach" --gaps "$work" > "$work/new"
+)
 
 not_driven_by_change() {
   local merge file
@@ -845,6 +898,7 @@ run_feature() {
   local wait_us=$(( ${admitted/[.,]/} - ${queued/[.,]/} ))
   echo "locks ${queued/,/.} ${lock_end/,/.} $wait_us" >> "$run/waits"
   start=$SECONDS
+  rm -f "$cache/passed/$feature"
   rm -rf "$dir" "$cache/evidence/$feature"
   mkdir -p "$dir" "$cache/evidence/$feature"
   echo "$limit" > "$dir/deadline"
@@ -960,11 +1014,14 @@ for path in files:
     _, queued, admitted = lines[0].split()
     _, finished, status = lines[-1].split()
     marks = [("setup", float(admitted))]
-    calls = opens = browser = 0
+    calls = opens = browser = maestro = flows = 0
     for line in lines[1:-1]:
         event, value = line.split()
         if event in ("step", "cleanup"):
             marks.append((f"step-{len(marks)}" if event == "step" else event, float(value)))
+        elif event == "maestro":
+            flows += 1
+            maestro += int(value)
         else:
             calls += 1
             opens += event == "open"
@@ -974,10 +1031,10 @@ for path in files:
     slow, phase = max(durations)
     active = round(1000 * (float(finished) - float(admitted)))
     wait = round(1000 * (float(admitted) - float(queued)))
-    rows.append((active, feature, wait, browser, calls, opens, phase, slow, status, ",".join(str(ms) for ms, _ in durations)))
+    rows.append((active, feature, wait, browser, calls, opens, phase, slow, status, ",".join(str(ms) for ms, _ in durations), maestro, flows))
 
 rows.sort(reverse=True)
-header = "active_ms feature queue_ms browser_ms calls opens slowest slowest_ms result phases_ms".split()
+header = "active_ms feature queue_ms browser_ms calls opens slowest slowest_ms result phases_ms maestro_ms maestro_calls".split()
 if run:
     folder = cache / "profiles"
     folder.mkdir(exist_ok=True)
@@ -988,8 +1045,8 @@ if run:
     print("Profile:", report.name)
 if not rows:
     print("No completed timings yet.")
-for active, name, wait, browser, calls, opens, phase, slow, status, _ in rows[:5] if run else rows:
-    print(f"  {name}  active {active}ms  queue {wait}ms  browser {browser}ms ({calls} calls, {opens} opens)  {phase} {slow}ms  {status}")
+for active, name, wait, browser, calls, opens, phase, slow, status, _, maestro, flows in rows[:5] if run else rows:
+    print(f"  {name}  active {active}ms  queue {wait}ms  browser {browser}ms ({calls} calls, {opens} opens)  maestro {maestro}ms ({flows} calls)  {phase} {slow}ms  {status}")
 PY
 }
 
@@ -1107,6 +1164,12 @@ drive() {
   for lane in "$run"/lane-failed-*; do
     [[ -f "$lane" ]] && echo "lane $(cat "$lane") did not start; its features ran on the main copy (see $cache/launch-$(cat "$lane").log)"
   done
+  fingerprint > "$run/end-files" || return 2
+  if ! cmp -s "$run/files" "$run/end-files"; then
+    echo "verify: sources changed during drive, discarding results" >&2
+    for feature in "$@"; do rm -f "$cache/passed/$feature"; done
+    return 2
+  fi
   local failed_shown=0
   for feature in "$@"; do
     rm -f "$cache/passed/$feature"
@@ -1128,7 +1191,7 @@ drive() {
           fi
         fi
       fi
-      [[ -n "$code" ]] && (($(cat "$run/rc-$feature") == 0)) && state_of "$feature" "$run/files" > "$cache/passed/$feature"
+      [[ -n "$code" ]] && (($(cat "$run/rc-$feature") == 0)) && record_pass "$feature" "$run/files"
       (($(cat "$run/rc-$feature") == 0)) || [[ "$(head -n 1 "$run/line-$feature")" == "$feature: known failure at "* ]] || { result=1 not_passed+=("$feature"); }
     elif [[ -s "$run/stop" ]]; then
       echo "$feature: not run (doctor.sh failed after $(cat "$run/stop"), see $cache/doctor-failed.log)"
@@ -1244,12 +1307,46 @@ down_env() {
 cd "$root"
 mkdir -p "$cache"
 work=$(mktemp -d "$cache/work.XXXXXX")
-trap 'rm -rf "$work"' EXIT
+registered=()
+finish_drive() {
+  local result=$? checkout
+  for checkout in "${registered[@]}"; do
+    (cd "$checkout" && exec "$skill/bin/work-phase" release "$work" "$result") || result=2
+  done
+  if ((result < 2)) && [[ -d "$work/passes" ]]; then
+    mv "$work/passes/"* "$cache/passed/" || result=2
+  fi
+  rm -rf "$work"
+  exit "$result"
+}
+trap finish_drive EXIT
 export VERIFY_SKILL=$skill VERIFY_ROOT=$root VERIFY_KEEP_APP=""
 export_apps || exit 2
 not_passed=()
 command=${1:-}
 [[ $# -gt 0 ]] && shift
+
+begin_drive() {
+  local name variable checkout
+  local roots=("$root")
+  if [[ -f "$skill/apps" ]]; then
+    while read -r name _; do
+      [[ -n "$name" ]] || continue
+      variable=$(app_variable "$name")
+      roots+=("${!variable}")
+    done < "$skill/apps"
+  fi
+  for checkout in "${roots[@]}"; do
+    (cd "$checkout" && exec "$skill/bin/work-phase" acquire "$1" "$work") || exit 2
+    registered+=("$checkout")
+  done
+}
+
+case $command in
+  up|down|all|lint|uncovered) begin_drive "$command" ;;
+  room|--profile|list|affected|""|-h|help) ;;
+  *) begin_drive drive ;;
+esac
 
 case $command in
   up)
@@ -1278,7 +1375,7 @@ case $command in
     exit $result ;;
   uncovered)
     [[ -x "$skill/bin/entrypoints.sh" ]] || { echo "verify: no bin/entrypoints.sh" >&2; exit 2; }
-    uncovered_items > "$work/uncovered"
+    uncovered_items > "$work/uncovered" || exit 2
     if (($#)); then
       area_files "$1" > "$work/area-files"
       [[ -s "$work/area-files" ]] || { echo "verify: no area '$1' with files in .cache/areas.txt" >&2; exit 2; }
@@ -1303,26 +1400,45 @@ case $command in
       case $1 in
         --dry) dry=1; shift ;;
         --base) base=${2:?--base needs a ref}; shift 2 ;;
-        *) echo "verify: affected takes --dry and --base <ref>" >&2; exit 2 ;;
+        --include)
+          [[ ${2:-} =~ ^[a-z0-9-]+$ && -f "$skill/features/$2.sh" ]] || { echo "verify: unknown feature" >&2; exit 2; }
+          echo "$2" >> "$work/include"; shift 2 ;;
+        *) echo "verify: affected takes --dry, --include <feature> and --base <ref>" >&2; exit 2 ;;
       esac
     done
+    if [[ -n "$dry" ]]; then begin_drive preview; else begin_drive affected; fi
     changed_files > "$work/changed" || exit 2
     select_affected || exit 2
     result=0
     fingerprint > "$work/files"
+    : > "$work/passed"
     for feature in $(cat "$work/driven"); do
-      [[ "$(cat "$cache/passed/$feature" 2> /dev/null)" == "$(state_of "$feature" "$work/files")" ]] && echo "$feature"
-    done > "$work/passed"
+      file=$cache/passed/$feature
+      last=$(cat "$cache/drive/$feature/seconds" 2>/dev/null || echo unknown)
+      reason="no recorded pass"
+      if [[ -s $file ]]; then
+        reason="inputs changed"
+        if [[ $(head -n 1 "$file") == "$(state_of "$feature" "$work/files")" ]]; then
+          reason="proof missing or changed"
+          revision=$(sed -n '2p' "$file")
+          if [[ -n $revision && -n $(sed -n '3p' "$file") ]] && proof_of "$feature" 2>/dev/null | cmp -s - <(tail -n +3 "$file"); then
+            reason="reuse proof from $revision"
+            echo "$feature" >> "$work/passed"
+          fi
+        fi
+      fi
+      echo "$feature: $reason (previous seconds: $last)"
+    done
     [[ -s "$work/passed" ]] && printf '%s\n  %s\n' "Passed on this code already, not driven again:" "$(paste -s -d ' ' "$work/passed")"
     grep -v -x -F -f "$work/passed" "$work/driven" > "$work/todo"
-    [[ -s "$work/todo" && -z "$dry" ]] && { drive $(cat "$work/todo"); result=$?; }
-    [[ -s "$work/todo" && -n "$dry" ]] && echo "verify: --dry drove nothing; without it, the $(wc -l < "$work/todo") features of the first lists are driven" >&2
+    [[ ! -s "$work/new" && -s "$work/todo" && -z "$dry" ]] && { drive $(cat "$work/todo"); result=$?; }
+    [[ ! -s "$work/new" && -s "$work/todo" && -n "$dry" ]] && echo "verify: --dry drove nothing; without it, the $(wc -l < "$work/todo") features of the first lists are driven" >&2
     not_driven_by_change > "$work/not-driven"
     [[ -s "$work/not-driven" ]] && {
       echo "Marked not driven by the change (hold each reason against the skill's Header rules, and list these lines in your report):"
       cat "$work/not-driven"
     }
-    [[ -s "$work/new" ]] && { echo "verify: the change adds entry points or actions no recipe covers (listed above)" >&2; ((result)) || result=1; }
+    [[ -s "$work/new" ]] && { echo "verify: resolve coverage gaps listed above before driving" >&2; ((result)) || result=1; }
     exit $result ;;
   all)
     [[ $# -eq 0 || ( $# -eq 1 && $1 == --failed ) ]] || { echo "verify: all takes only --failed" >&2; exit 2; }

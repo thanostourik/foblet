@@ -36,7 +36,7 @@ MAX_EXTRA_LINES = 320
 GROUP_MAX_FEATURES = 3
 GROUP_WEIGHT_CAP = 115
 SHIPPED = {
-    'verify', 'lib.sh', 'harvest', 'areas', 'reach', 'detach', 'brief', 'finish',
+    'verify', 'work-phase', 'lib.sh', 'harvest', 'areas', 'reach', 'detach', 'brief', 'finish',
     'pw.sh', 'pw-close', 'maestro.sh', 'launch.sh', 'cleanup.sh', 'doctor.sh', 'observe.sh',
     'server-errors.sh', 'after-feature.sh', 'entrypoints.sh', 'actions.sh',
 }

@@ -12,8 +12,7 @@ holds `RECORDERS.md`, such as `.agents/skills/verify-shop`.
 - Read each file once unless the steps ask for another read. Open a file already in
   the brief only for omitted or changed content.
 - Use your file tools to write and edit files. Never write files with `cat` in the shell.
-- When the shell tool supports a time limit, set it to two minutes for calls that run
-  neither `bin/verify` nor `bin/finish`. Investigate timeouts before retrying. Never chain
+- When the shell tool supports a time limit, set it to two minutes. Investigate timeouts before retrying. Never chain
   another command after one that can hang.
 - Skip commentary between tool calls. Return only the result lines your task requests.
 
@@ -86,19 +85,10 @@ sharing what they learn in `<skill>/.cache/traps.txt`.
 1. Read `<skill>/.cache/traps.txt` when it exists, and extra source
    only if the brief lists an omitted/unfound citation or a needed helper function, every
    range in one call.
-2. Look at the real app only where needed. If `<skill>/.cache/snapshots/<area>/` already
-   has snapshots for your screens, read them instead of opening a browser probe. Otherwise
-   open each screen your features use once in a browser session of your own
-   (`VERIFY_SESSION=<area>-<n>-probe`), save its snapshots under
-   `<skill>/.cache/snapshots/<area>/`, and close the probe session. On Android, the run has
-   one shared emulator (and when phone recipes use `# needs: phone`, `verify up` has not
-   started it), so do not probe the emulator by hand while other phone drives run: write
-   your recipes from the source and existing snapshots first, then read any needed hierarchy
-   or screenshot from the drive's evidence (or run `bin/maestro.sh hierarchy` only when no
-   other phone drive is running and the phone side is up). Call the API once with the
-   project's API helper for any response shape not clear from the brief.
-3. Write **all** recipes of your group, `<skill>/features/<feature>.sh`, in **one turn**
-   before driving any of them.
+2. Use the source and saved snapshots in `<skill>/.cache/snapshots/<area>/`.
+   If a probe is needed, request it in your result. The caller collects missing
+   evidence after every recorder finishes editing.
+3. Write **all** recipes of your group, `<skill>/features/<feature>.sh`, in **one turn**.
    - Write the planned behavior and step exactly, with the production file and
      function in parentheses before the arrow. Keep test and doc names out of
      recipes. Use the enclosing named component for inline handlers.
@@ -115,28 +105,12 @@ sharing what they learn in `<skill>/.cache/traps.txt`.
      (if no env setting lowers a cap of hundreds, mark that cap not driven), and mark a
      feature `# alone` only when it genuinely restarts or breaks a shared service for
      other features.
-4. Drive all your features together once: `<skill>/bin/verify <feature> <feature> ...`.
-   Fix all failing recipes together in one turn. Then drive only the recipes you edited,
-   together in one call, until each passes. A failing feature's line includes the end
-   of its log and evidence excerpts. Open a log or evidence file only when that is
-   not enough. Review the profile on the first drive. Use the slowest step and call
-   counts to remove redundant setup, launches, navigation and waits.
-   Keep each actor isolated and wait for the state the action
-   produces. Compare the next drive with the first and keep only measured improvements
-   that preserve every check and its evidence.
-5. Run `<skill>/bin/finish <feature> <feature> ...` with all your features. Run no lint and
-   no `verify uncovered` of your own before it: in one call it lints them, flags invalid
-   not-driven reasons, drives them once together with up to three other passed features,
-   and prints what `verify uncovered <area>` still lists. Then:
-   - Fix any lint error, invalid not-driven reason, or failed feature of yours. Check only
-     data your recipe created and size waits for `verify all` load.
-   - Cover each uncovered entry point, action and expectation line that belongs to your
-     group's features with a step (or a valid not-driven reason). Leave items belonging to
-     other groups or other areas.
-   - Run `bin/finish` again after such a change, three times at most.
-6. As your last action, write your result to `<skill>/.cache/results/<area>.<n>.txt`,
+   - Separate display, errors, timers and recovery when independently reachable.
+     Share navigation in helpers and batch adjacent Maestro actions. Keep the
+     setup path covered. Keep each actor isolated and wait for observable results.
+4. As your last action, write your result to `<skill>/.cache/results/<area>.<n>.txt`,
    through a temporary file and `mv`. Then return the same lines:
-   - one line per feature: `passed`, `product defect: <what>`, or `blocked: <reason>`;
+   - one line per feature: `written`, `product defect: <what>`, or `blocked: <reason>`;
    - one line per trap that cost you a run, for `PROJECT.md`'s Gotchas;
    - one line per branch no input can reach: `dead code: <file>: <function>: <what reaches
      first>`;
@@ -159,58 +133,33 @@ record the area again.
 2. Give each not-driven line and each uncovered item the prompt names a step. A screen or
    route that has no recipe at all gets a recipe of its own: do steps 2 and 3 of "Record a
    group" for it.
-3. Drive all edited recipes together in one `bin/verify <feature>...` call until each
-   passes, then run `<skill>/bin/finish <feature>...` once.
-4. As your last action, write your result to the result path your prompt names
+3. Report edited features as `written` and name changed helpers and callers.
+   As your last action, write your result to the result path your prompt names
    (`<skill>/.cache/results/<id>.txt`) through a temporary file and `mv`, then return the
    same lines.
 
 ## Rules
 
-- Share traps at once. When something costs you a failed drive or a failed command, and
-  would cost another recorder the same, append one line to `<skill>/.cache/traps.txt`, in
-  front of your next command and in the same call, with
-  `echo '<what happens>: <what to do>' >> <skill>/.cache/traps.txt`: a helper's
-  quirk, how the app refuses something, a wait that is needed. Add a line for each helper
-  you write too: `helper bin/<name>: <one real call and what it returns>`. Read the file
-  again before you repair a failing drive and before you write a helper: another recorder
-  may already have the answer or the helper. Never write over a helper you did not write:
-  give yours another name.
+- Only edit recipes and helpers. Never run checks, probes, drives or `bin/finish`.
+  The caller checks the batch after every recorder returns.
+- Share traps and helper calls by appending one line each to `<skill>/.cache/traps.txt`.
+  Read it before fixing a recipe or adding a helper.
 - Before you mark a line not driven because a helper, stub or fixture cannot do what a
   step needs, append `need: <what the step needs>` to the traps file and read the file
   again. Another recorder may have it or be building it. When none has, build it: missing
   tooling of the project is never a reason, as the Recipes section says.
 - Share repeated navigation, sign-in, readiness checks and temporary directories.
-  Wait for something usable. Keep business checks in recipes. Exercise a changed
-  helper from cold start and through representative callers.
+  Wait for something usable. Keep business checks in recipes. Report changed helpers
+  and representative callers for the caller to exercise from cold start.
 - Announce a helper before you build it: append `building bin/<name>: <what it will do>`
   to the traps file first. When the file already announces a helper for the same job,
   build none of your own. Do your other work, read the file again, and use that helper once
   its `helper bin/<name>:` line is there.
-- The environment is already up and shared. Never run `verify up`, `down` or `all`,
-  `launch.sh`, `cleanup.sh`, or anything that stops containers or closes browser sessions
-  other than your own feature's.
-- Never restart or reconfigure a shared service by hand, even to explore. Only a recipe
-  marked `# alone` does that, through `bin/verify`, which keeps other drives off the copy
-  meanwhile.
-- While iterating, drive only your own features. Run each drive in the foreground and read
-  its summary. Never end your turn while a drive runs.
-- Stop a feature after 5 runs, and report it blocked with its last summary line.
-- Run every command you type by hand under `timeout 60`, except `bin/verify` and `pw.sh`,
-  which stop themselves. This applies to probes, helpers and scripts.
 - Follow "When a drive fails" for the defect id, final step and exact
   `known_failure` condition. Never weaken or drop the assertion.
 - A helper can have a defect, or a helper or stub cannot yet return the data or the failure
   a step needs. Fix it when the fix is small and cannot break other features, and name it
-  in your result. Write a copy and move it over the helper with `mv`: other drives are
-  running the helper, and bash reads a script while it runs. Otherwise report
+  in your result. Otherwise report
   `blocked: helper <name>: <defect>`.
 - Apart from such a helper or stub fix, edit only your own recipes. Make no git branch,
   commit or stash, and no edit to `PROJECT.md`.
-- Name data you make by hand while exploring `verify-<area>-probe-...`, and delete it by
-  that prefix only.
-- Name a browser session you open by hand `VERIFY_SESSION=<area>-<n>-probe`. Recorders that
-  all named theirs `probe` closed each other's browsers.
-- Close every browser session and stop every process you open by hand as soon as you are
-  done with it. An open one holds memory the other drives wait for. Also stop every process
-  your attempts started.

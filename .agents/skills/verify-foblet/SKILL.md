@@ -75,7 +75,12 @@ names, and report every feature `blocked: no isolation`. Otherwise:
    - Make sure the feature of the change saves proof of the new or fixed state to `$EVIDENCE/`
      so your report can show it: a `.png` screenshot for a UI, or the response, command
      output, or log excerpt for an API, CLI, or job.
-3. When the feature of the change passes, run `verify affected` once. It checks what is
+3. Wait for each check before editing or reviewing. Wait for every reviewer before
+   editing or driving. Under a review workflow, return after the focused checks.
+   Only the outer caller continues after the final review and simplification.
+   Inspect `verify affected --dry` and the lists below before launching regression.
+   Include extra affected behaviors with repeated `--include <feature>` arguments.
+   Run `verify affected` once. It checks what is
    near the change, and prints each feature's summary line as soon as that feature
    finishes, as `[<done>/<total>] <line>`. It drives:
    - new or edited recipes, except validated changes only to source references in
@@ -84,13 +89,10 @@ names, and report every feature `blocked: no isolation`. Otherwise:
    - the features that check the edited code. For each changed line, `verify affected`
      finds the function, handler, component or query the line sits in. A feature checks
      that code when one of its `# expects:` lines cites it, or a legacy line cites its unit test.
-     When more than five features do, it drives the five whose behaviors share most
-     words with the edit, and names the others.
+     Drive every direct match. Word overlap only orders the matches.
 
-   It never drives a feature again that passed on this exact code, so the feature of the
-   change is not repeated.
-4. `verify affected` also names features it does not drive. Drive the ones you choose
-   together, in one `verify <feature>...`:
+   Reuse a pass when its inputs and saved evidence match.
+4. Choose additional features from the dry run for the same final command.
    - **One use from the edited code.** These features cite code that calls the edited
      code directly. Each comes with that caller, and under it up to four behaviors it
      checks. Most of them only pass through the edited code. Drive one only when a
@@ -107,13 +109,10 @@ names, and report every feature `blocked: no isolation`. Otherwise:
    that code to work, the way every feature needs sign-in, a layout or a connection, but
    they check something else.
 5. Work through the three lists `verify affected` also prints:
-   - **Entry points and actions (`bin/actions.sh`) in changed files that no recipe
-     covers.** `verify affected` fails while this list is not empty, even when every
-     driven feature passed. Give each item the change added or altered a step and an
-     `# expects:` line, in the feature it belongs to or in a new one. Or give it an
-     `# expects:` line marked not driven, with its reason. Then drive those features.
-     Leave items the change did not touch as they are, and report them as coverage the
-     project lacked before this change, the reason `verify affected` still fails.
+   - **Coverage gaps.** Unchanged inherited gaps are informational. Resolve new
+     gaps, lost coverage and changed or uncertain handlers before driving. Cite each
+     changed behavior with a step or a justified not-driven reason. Check the source
+     when a binding is ambiguous. A coverage failure alone needs no UI rerun.
    - **Changed files no feature names, with nothing reached.** When such a file changes
      behavior a feature checks, drive that feature by name and add the file to its
      `# touches:` line. Skip files that change no behavior: tests, docs, build files.
@@ -123,8 +122,8 @@ names, and report every feature `blocked: no isolation`. Otherwise:
      feature.
 6. On a failure, open the log only when the summary line is not enough. Classify the
    failure ([When a drive fails](#when-a-drive-fails)), fix it, and loop as in step 2:
-   `verify up`, then only the failed features. When they pass, run `verify affected` once
-   more. It drives what the fix made stale, and skips what passed on this code.
+   `verify up`, then only the failed features. Resume the final selection after fixes.
+   Recheck only new, unfinished or invalidated cases. Keep valid proof.
 7. At the end of the task, also after a failure, run `verify down`.
 
 Never run `verify all` to check a change, and never drive every feature `verify affected`
@@ -133,6 +132,11 @@ less than many features driven on every round.
 
 ## Commands
 
+If a task was interrupted, use `work-phase status` to check active owners.
+Run `work-phase recover` for dead local jobs. Confirm delegates stopped and
+save completed reports as `<directory>/report.md`
+before `peer-review --check <directory>`. The generated helper is in `bin/`.
+
 A drive can outlast your command timeout. Run `verify` the way your harness runs background
 commands. Wait until it finishes, then read its output once. Do not poll it or tail its logs.
 
@@ -140,10 +144,9 @@ commands. Wait until it finishes, then read its output once. Do not poll it or t
   runs on its dev server unless the first `verify up` set `VERIFY_APP=build`. A failed
   `verify up` prints the launch output of each copy that did not start, and the errors its
   app logged meanwhile (`bin/server-errors.sh`).
-- `verify affected [--dry] [--base <ref>]`: drive new and changed recipes except
-  validated reference corrections, plus up to five features checking edited code.
-  It lists and skips features that passed on this exact code since the last
-  `verify up`. It lists the features left for you to judge, as
+- `verify affected [--dry] [--base <ref>] [--include <feature>]`: drive new and changed recipes except
+  validated reference corrections, plus all direct checks and named additions.
+  It lists and skips features that passed with matching inputs and evidence. It lists the features left for you to judge, as
   [Check a change](#check-a-change) describes. `--dry` only lists and drives nothing, so
   it never checks a change. `--base <ref>` compares against another ref. It exits 1 while
   the change adds entry points or actions no recipe covers.
@@ -260,6 +263,10 @@ that prove behavior, such as a second reload to check persistence.
   are fine. Leave out files every feature only passes through, such as bootstrap code or
   shared config. A file that holds this feature's routes or handlers belongs in, even when
   other features' are there too.
+- Optional `# independent:` names exact source files whose contents cannot affect
+  this recipe. Use only after proving isolation. Never exclude shared inputs,
+  fixtures, helpers, config, drivers or a cited file. Unknown inputs invalidate
+  the pass. Adding or removing a file also invalidates it.
 - `# covers:` lists the entry points the recipe drives, comma-separated, written exactly as
   `bin/entrypoints.sh` prints them (such as `POST /api/notes, /notes/[id]`).
 - `# expects: <behavior> (<source>) -> <step label>` comes once for every behavior the
@@ -448,7 +455,12 @@ Use the step timestamps in `.cache/drive/<feature>/log` and browser call duratio
 navigation and extra browser launches. Combine related actions and checks in one
 `run-code` call when they belong to the same step. Keep separate sessions for different
 users, reloads that prove persistence and screenshots that show the result.
-Split a feature that is still too big or slow.
+Split a slow feature at independent outcomes. Separate display, rejection,
+timeout and recovery. Share navigation selectors in helpers. Preserve a real
+end-to-end path for setup. Use isolated fixtures for other starting states.
+For Android inspect `maestro-calls.log` and `verify --profile`. Combine adjacent
+commands until a fixture or evidence boundary. Use controlled timers only
+when allowed and check both sides of an expiry.
 
 ### Done
 
