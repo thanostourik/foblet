@@ -429,6 +429,15 @@ def uncovered_for(area_name):
     return eps, actions
 
 
+def recorder_steps(*headings):
+    steps = read(os.path.join(skill, 'RECORDERS.md'))
+    intro, *parts = re.split(r'(?=^## )', steps, flags=re.M)
+    sections = {part.splitlines()[0]: part.strip() for part in parts}
+    if any(heading not in sections for heading in headings):
+        return steps
+    return '\n\n'.join([intro.strip(), *(sections[heading] for heading in headings)])
+
+
 def write_plan_brief(area_name, areas, file_owners):
     info = next((a for a in areas if a['name'] == area_name), None)
     if not info:
@@ -438,12 +447,9 @@ def write_plan_brief(area_name, areas, file_owners):
     unc_eps, unc_actions = uncovered_for(area_name)
     own_actions = [(n, f) for n, f in unc_actions if f in primary or len(file_owners[f]) <= 1]
 
-    steps = read(os.path.join(skill, 'RECORDERS.md'))
-    plan_sec = re.search(r'^## Plan an area\n.*?(?=^## Record a group)', steps, re.S | re.M)
-
     parts = [
         f'# Plan brief for area `{area_name}`\n',
-        (plan_sec.group(0).strip() if plan_sec else steps) + '\n',
+        recorder_steps('## Plan an area') + '\n',
         f'## Area line\n\n{info["line"]}\n',
     ]
 
@@ -796,11 +802,6 @@ def write_common(examples):
     examples = list(dict.fromkeys(examples))
     manual = read(os.path.join(skill, 'SKILL.md'))
     sections = re.search(r'^## Recipes\n.*?(?=^## Isolation)', manual, re.S | re.M)
-    steps = read(os.path.join(skill, 'RECORDERS.md'))
-    rec_part = re.search(r'^## Record a group\n.*?(?=^## Repair features)', steps, re.S | re.M)
-    rules_part = re.search(r'^## Rules\n.*', steps, re.S | re.M)
-    recorder_text = (rec_part.group(0).strip() + '\n\n' + rules_part.group(0).strip()) if (rec_part and rules_part) else steps
-
     proj = read(os.path.join(skill, 'PROJECT.md'))
     proj = re.sub(r'^## Focused checks\n.*?(?=^## |\Z)', '', proj, flags=re.S | re.M)
 
@@ -809,7 +810,7 @@ def write_common(examples):
         for ex in examples
     ]
     common = [
-        '# RECORDERS.md (Record a group & Rules)\n\n' + recorder_text + '\n',
+        recorder_steps('## Record a group', '## Rules') + '\n',
         '# SKILL.md (Recipes & When a drive fails)\n\n' + (sections.group(0).strip() if sections else manual) + '\n',
         '# PROJECT.md\n\n' + proj.strip() + '\n',
         *example_blocks,
@@ -1254,9 +1255,6 @@ def auto_harvest(areas, file_owners, force=False):
 
 
 def write_repair_brief(group_id, feature_names, areas):
-    steps = read(os.path.join(skill, 'RECORDERS.md'))
-    rep_part = re.search(r'^## Repair features\n.*?(?=^## Rules)', steps, re.S | re.M)
-    rules_part = re.search(r'^## Rules\n.*', steps, re.S | re.M)
     manual = read(os.path.join(skill, 'SKILL.md'))
     fail_part = re.search(r'^## When a drive fails\n.*?(?=^## Isolation)', manual, re.S | re.M)
 
@@ -1269,7 +1267,7 @@ def write_repair_brief(group_id, feature_names, areas):
 
     parts = [
         f'# Repair brief: {group_id}\n',
-        (rep_part.group(0).strip() + '\n\n' + rules_part.group(0).strip()) if (rep_part and rules_part) else steps,
+        recorder_steps('## Repair features', '## Rules'),
         '\n' + (fail_part.group(0).strip() if fail_part else ''),
         '\n# PROJECT.md (key sections)\n\n' + ('\n\n'.join(kept_sections) if kept_sections else proj.strip()),
     ]
