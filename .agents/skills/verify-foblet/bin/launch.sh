@@ -84,9 +84,9 @@ if ! running "$prefix-db"; then
     --innodb-buffer-pool-size=64M --performance-schema=OFF --innodb-snapshot-isolation=OFF > /dev/null
   fresh_passbolt=1
 fi
-deadline=$((SECONDS + 240))
-until docker exec "$prefix-db" healthcheck.sh --connect --innodb_initialized > /dev/null 2>&1; do
-  ((SECONDS < deadline)) || { echo "launch.sh: MariaDB did not get ready within 240 s" >&2; docker logs --tail 20 "$prefix-db" >&2; exit 1; }
+deadline=$((SECONDS + 240)) # slow: first boot initializes MariaDB and installs Passbolt
+until db_status=$(docker exec "$prefix-db" healthcheck.sh --connect --innodb_initialized 2>&1); do
+  ((SECONDS < deadline)) || { echo "launch.sh: MariaDB did not get ready within 240 s: $db_status" >&2; docker logs --tail 20 "$prefix-db" >&2; exit 1; }
   sleep 0.5
 done
 if [[ -n "$fresh_passbolt" ]] || ! running "$prefix-passbolt"; then
@@ -126,24 +126,24 @@ fi
 stub_ip=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$network\").IPAddress}}" "$prefix-stub")
 
 passbolt_ready() {
-  local out types
-  out=$(docker exec "$prefix-stub" curl -sS --max-time 5 https://passbolt.example.com/healthcheck/status.json 2>&1) && grep -q '"body":"OK"' <<< "$out" || return 1
-  types=$(docker exec "$prefix-db" mariadb -N -upassbolt -pverify-db-password passbolt -e 'select count(*) from resource_types' 2> /dev/null) || return 1
+  local types
+  passbolt_status=$(docker exec "$prefix-stub" curl -sS --max-time 5 https://passbolt.example.com/healthcheck/status.json 2>&1) && grep -q '"body":"OK"' <<< "$passbolt_status" || return 1
+  types=$(docker exec "$prefix-db" mariadb -N -upassbolt -pverify-db-password passbolt -e 'select count(*) from resource_types' 2>&1) || { passbolt_status=$types; return 1; }
   ((types > 0))
 }
 until passbolt_ready; do
   if ((SECONDS > deadline)); then
-    echo "launch.sh: Passbolt did not finish its install within 240 s" >&2
+    echo "launch.sh: Passbolt did not finish its install within 240 s: $passbolt_status" >&2
     docker logs --tail 30 "$prefix-passbolt" 2>&1 | cut -c 1-300 >&2
     exit 1
   fi
   sleep 0.5
 done
-until docker exec "$prefix-stub" curl -sf --max-time 2 -o /dev/null https://vault.example.com/alive; do
+until docker exec "$prefix-stub" curl -fsS --max-time 2 -o /dev/null https://vault.example.com/alive; do
   ((SECONDS < deadline)) || { echo "launch.sh: Vaultwarden did not answer within 240 s" >&2; docker logs --tail 20 "$prefix-vaultwarden" >&2; exit 1; }
   sleep 0.5
 done
-until docker exec "$prefix-stub" curl -s --max-time 2 -o /dev/null http://127.0.0.1:8080/requests/x; do
+until docker exec "$prefix-stub" curl -fsS --max-time 2 -o /dev/null http://127.0.0.1:8080/requests/x; do
   ((SECONDS < deadline)) || { echo "launch.sh: the stub's admin port did not answer within 240 s" >&2; docker logs --tail 20 "$prefix-stub" >&2; exit 1; }
   sleep 0.5
 done

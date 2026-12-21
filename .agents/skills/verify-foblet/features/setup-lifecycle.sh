@@ -6,8 +6,8 @@
 # expects: the config file at /etc/foblet/foblet.toml is edited, and only apply makes the machine follow it (internal/cli/apply.go: apply) -> Edit config, Apply
 # expects: apply wires the machine to the config (internal/cli/apply.go: apply) -> Apply
 # expects: foblet status shows the user, the store and the configured address (internal/cli/status.go: status) -> Check status
-# expects: the removal commands take foblet off the machine: service, unit, drop-in, ssh config, program folders, config, store and user (README.md: ## Removing foblet) -> Remove foblet
-# expects: after removal, the include lines for /etc/foblet/gitconfig are deleted from /etc/gitconfig (README.md:   Then delete the `[include]` lines for `/etc/foblet/gitconfig` from `/etc/gitconfig`.) -> Delete include lines
+# expects: the removal commands take foblet off the machine: service, unit, drop-in, ssh config, program folders, config, store and user (internal/cli/install.go: install, internal/cli/apply.go: apply) -> Remove foblet
+# expects: after removal, the include lines for /etc/foblet/gitconfig are deleted from /etc/gitconfig (internal/cli/apply.go: writeGitConfig) -> Delete include lines
 
 host=git-verify-lifecycle.example.com
 
