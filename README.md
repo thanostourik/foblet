@@ -131,9 +131,9 @@ git = true
     on its own line as `port = <number>`: other tools read these lines.
   - `login`: how the login is added.
     - `basic`: the entry's username and secret, as an HTTP Basic login.
-    - `bearer`: the entry's secret, as a Bearer token. When one of the hosts redirects to a host that is
-    not in the list, such as a download server, the service socket also takes `GET` and `HEAD` requests
-    for that host for a minute, and sends them with no login.
+    - `bearer`: the entry's secret, as a Bearer token.
+  - `git`: must be `true`: local addresses are only for git. It makes git send every request for
+    `upstream` to the local address. Other programs reach a service through the service socket.
 
 **Which entry an address uses.** The one whose address is `upstream`: in the example above,
 `https://gitlab.example.com`.
@@ -359,9 +359,9 @@ type = "basic"
 - `type`: how the login is added to every request that goes through the service socket to those
   hosts.
   - `basic`: the entry's username and secret, as an HTTP Basic login.
-  - `bearer`: the entry's secret, as a Bearer token. When one of the hosts redirects to another host,
-    such as a download server, the service socket also takes `GET` and `HEAD` requests for that host
-    for a minute, and sends them with no login.
+  - `bearer`: the entry's secret, as a Bearer token. When one of the hosts redirects to a host that is
+    not in the list, such as a download server, the service socket also takes `GET` and `HEAD` requests
+    for that host for a minute, and sends them with no login.
 
 A module's login takes the request's `Authorization` header, so a service behind a sign-in must log
 in another way, for example with a session cookie. foblet refuses a request that would need the header
