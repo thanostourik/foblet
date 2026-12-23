@@ -5,11 +5,11 @@
 # expects: the service's Strict-Transport-Security is not passed back (internal/address/address.go: hideUpstream) -> Drop Set-Cookie and HSTS
 # expects: a Location at the upstream is rewritten to the local address, keeping its path, query and fragment (internal/address/address.go: hideUpstream, localLocation) -> Rewrite Location
 # expects: a Location with an escaped path keeps it escaped (internal/address/address.go: localLocation) -> Rewrite Location
-# expects: an explicit default port in a Location is the upstream's port (internal/address/address.go: localLocation, port) -> Rewrite Location
+# expects: an explicit default port in a Location is the upstream's port (internal/address/address.go: localLocation) -> Rewrite Location
 # expects: a Location at another host, port or scheme, an unparsable one and a relative one without a leading slash are left as they are (internal/address/address.go: localLocation) -> Rewrite Location
 # expects: a path-only Location stays a path (internal/address/address.go: localLocation) -> Rewrite Location under a path
 # expects: an upstream under a path has that path taken off a Location, and a Location outside it is left as it is (internal/address/address.go: localLocation, basePath) -> Rewrite Location under a path
-# expects: a plain http upstream has the default port 80 (internal/address/address.go: localLocation, port) -> Rewrite Location of an http upstream
+# expects: a Range of the caller is not passed on, and a compressed answer is answered 502, on a local address too (internal/forward/relay.go: outgoingHeader, Exchange) -> Whole and plain answers
 # expects: the login is blanked out of the answer's headers (internal/forward/hide.go: HideSecrets) -> Hide login
 # expects: the login is blanked out of the answer's body, every time it occurs, with x characters of the same length (internal/forward/hide.go: HideSecrets, blank) -> Hide login
 # expects: the Basic value of the login is blanked out of what the service sends back (internal/forward/hide.go: BasicValue, HideSecrets) -> Hide login
@@ -30,7 +30,6 @@
 h=verify-forward-address-answer.example.com
 h1=h1-verify-forward-address-answer.example.com
 hb=verify-forward-address-answer-b.example.com
-hc=verify-forward-address-answer-c.example.com
 hd=verify-forward-address-answer-d.example.com
 gh=git-verify-forward-address-answer.example.com
 user=verify-answer-user
@@ -38,7 +37,7 @@ secret=verify-answer-secret-1
 b64=$(printf '%s:%s' "$user" "$secret" | base64 -w0)
 
 cleanup() {
-  for name in "$h" "$h1" "$hb" "$hc" "$hd" "$gh"; do stub forget "$name" || true; done
+  for name in "$h" "$h1" "$hb" "$hd" "$gh"; do stub forget "$name" || true; done
   stub sh "rm -rf /data/git/$gh" || true
 }
 cleanup
@@ -62,14 +61,13 @@ loc() {
   test "$(header_line "loc$n" Location)" = "Location: $3"
 }
 
-step "Start box" "A box with five local addresses: an https echo service, an HTTP/1.1 one, one under a path, a plain http one and one with a short login."
+step "Start box" "A box with four local addresses: an echo service, an HTTP/1.1 one, one under a path and one with a short login."
 box up > /dev/null
 address-add answer "https://$h" 7412 "$user" "$secret"
 address-add answerone "https://$h1" 7413 "$user" "$secret"
 address-add answerbase "https://$hb/base" 7414 "$user" "$secret"
-address-add answerhttp "http://$hc" 7415 "$user" "$secret"
-address-add answershort "https://$hd" 7416 "$user" short-7
-for port in 7412 7413 7414 7415 7416; do wait_for 20 box dev curl -sf -o /dev/null "http://127.0.0.1:$port/ready"; done
+address-add answershort "https://$hd" 7415 "$user" short-7
+for port in 7412 7413 7414 7415; do wait_for 20 box dev curl -sf -o /dev/null "http://127.0.0.1:$port/ready"; done
 
 step "Drop Set-Cookie and HSTS" "The service's Set-Cookie and Strict-Transport-Security headers do not reach the caller, other headers do."
 get cookie 7412 /cookie --data-urlencode 'header=Set-Cookie:s=1' --data-urlencode 'header=Strict-Transport-Security:max-age=1' --data-urlencode 'header=X-K:v'
@@ -101,12 +99,6 @@ loc 7414 "/basement" "/basement"
 loc 7414 "/other/x" "/other/x"
 loc 7414 "https://$hb/outside" "https://$hb/outside"
 
-step "Rewrite Location of an http upstream" "With a plain http upstream, a Location at port 80 is rewritten and one at port 8080 is not."
-loc 7415 "http://$hc/x" "http://127.0.0.1:7415/x"
-loc 7415 "http://$hc:80/y" "http://127.0.0.1:7415/y"
-loc 7415 "http://$hc:8080/x" "http://$hc:8080/x"
-loc 7415 "https://$hc/x" "https://$hc/x"
-
 step "Hide login" "The login, as its secret and as its Basic value, comes back from the service as x characters of the same length in headers and body, every time."
 get echo 7412 /echo
 status_is echo 200
@@ -119,6 +111,13 @@ test "$(header_line hide X-Echo)" = "X-Echo: $(x ${#secret})"
 test "$(header_line hide X-Basic)" = "X-Basic: $(x ${#b64})"
 grep -q "^Content-Length: $((10 + 2 * ${#secret}))" "$EVIDENCE/hide.txt"
 if grep -q -e "$secret" -e "$b64" "$EVIDENCE/hide.txt"; then exit 1; fi
+
+step "Whole and plain answers" "A request for a part of an answer that holds the login gets the whole answer with the login blanked out; a compressed answer is answered 502."
+get range 7412 /range -H 'Range: bytes=0-9' --data-urlencode "body=$secret"
+status_is range 200
+test "$(body range)" = "$(x ${#secret})"
+get gzip 7412 /gzip --data-urlencode "body=$secret" --data-urlencode 'gzip=1'
+status_is gzip 502
 
 step "Refuse upgrade" "A request asking to switch to websocket is refused with 400 before it is sent, so what the service would send on the switched connection never arrives."
 before=$(stub requests "$h1" | jq length)
@@ -172,7 +171,7 @@ status_is tail 200
 test "$(body tail)" = "tail-${secret:0:10}"
 
 step "Short login" "A login of 7 characters that the service sends back is not blanked out."
-get short 7416 /short --data-urlencode 'body=short-7'
+get short 7415 /short --data-urlencode 'body=short-7'
 status_is short 200
 test "$(body short)" = short-7
 

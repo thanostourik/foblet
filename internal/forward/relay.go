@@ -27,6 +27,10 @@ func Sender() Send {
 }
 
 func Exchange(out *http.Request, login Login, send Send, secrets ...string) (*http.Response, error) {
+	// checked for every kind of login: Jira takes the basic one too
+	if changesJira(out, "pat", "tokens") {
+		return nil, errNewToken
+	}
 	var response *http.Response
 	var err error
 	if login == nil {
@@ -43,6 +47,15 @@ func Exchange(out *http.Request, login Login, send Send, secrets ...string) (*ht
 	if response.StatusCode == http.StatusSwitchingProtocols {
 		response.Body.Close()
 		return nil, errors.New("the service switched protocols, which is not forwarded")
+	}
+	if response.StatusCode == http.StatusPartialContent {
+		response.Body.Close()
+		return nil, errors.New("the service got the request, but sent only a part of its answer, and foblet cannot blank the login out of a part")
+	}
+	encoding := strings.Join(response.Header.Values("Content-Encoding"), ",")
+	if encoding != "" && !strings.EqualFold(encoding, "identity") {
+		response.Body.Close()
+		return nil, errors.New("the service got the request, but compressed its answer, and foblet cannot blank the login out of that")
 	}
 	HideSecrets(response, secrets...)
 	return response, nil
@@ -96,6 +109,11 @@ func outgoingHeader(in http.Header) http.Header {
 		}
 	}
 	for _, name := range []string{"Authorization", "Cookie", "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+		out.Del(name)
+	}
+	// whole answers: a login cut in two by a range is in neither part, so it would not be blanked.
+	// Apache also takes a range from Request-Range
+	for _, name := range []string{"Range", "Request-Range", "If-Range"} {
 		out.Del(name)
 	}
 	// plain answers, so that the login can be blanked out of them

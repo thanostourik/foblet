@@ -3,7 +3,8 @@
 # covers: foblet jira view, foblet jira create, foblet jira link, foblet jira comment, foblet jira attachment upload, foblet jira api
 # expects: view shows one issue with its links, attachments and comments (internal/cli/jira.go: view) -> View issue
 # expects: a self-hosted Jira is logged in with a session from the entry's username and password, and the session stays in the service (internal/forward/jira.go: jiraKind, internal/forward/jira.go: RoundTrip, internal/forward/jira.go: ensureSession, internal/forward/jira.go: current, internal/forward/jira.go: login, internal/forward/jira.go: postLogin) -> View issue
-# expects: a program's own login or logout at /rest/auth/1/session or latest is refused, and neither ends the session nor counts as a failed login (internal/forward/jira.go: RoundTrip, internal/forward/jira.go: isOwnLogin) -> Refuse own login
+# expects: a program's own login or logout at /rest/auth/1/session or latest is refused, and neither ends the session nor counts as a failed login (internal/forward/jira.go: RoundTrip, internal/forward/jira.go: changesJira) -> Refuse own login
+# expects: creating a Jira token is refused, with any version and spelling of the path and any login, and Jira never gets the request (internal/forward/relay.go: Exchange, internal/forward/jira.go: changesJira, isJiraResource) -> Refuse new token
 # expects: a host behind a front login gets that login too (internal/api/api.go: exchange) -> Front login
 # expects: a request for an address with no entry is refused (internal/forward/jira.go: RoundTrip) -> No entry
 # expects: a login Jira rejects with 401 says so, and is not tried again until the entry changes, whatever the address is spelled like (internal/forward/jira.go: login, internal/forward/jira.go: postLogin, internal/forward/jira.go: jiraKind) -> Wrong password
@@ -57,10 +58,28 @@ if j api --data '{"username":"verify-login-user","password":"nope"}' POST /rest/
 grep -q 'keeps its own Jira session' "$EVIDENCE/own-login.txt"
 if j api --data '{"username":"verify-login-user","password":"nope"}' POST /rest/auth/latest/session > "$EVIDENCE/own-login-latest.txt" 2>&1; then exit 1; fi
 grep -q 'keeps its own Jira session' "$EVIDENCE/own-login-latest.txt"
+if j api DELETE /rest/auth/1/session.json > "$EVIDENCE/own-logout-json.txt" 2>&1; then exit 1; fi
+grep -q 'keeps its own Jira session' "$EVIDENCE/own-logout-json.txt"
 if j api DELETE /rest/auth/1/session > "$EVIDENCE/own-logout.txt" 2>&1; then exit 1; fi
 grep -q 'keeps its own Jira session' "$EVIDENCE/own-logout.txt"
 j api GET /rest/api/2/myself | jq -e '.name == "verify-login-user"' > /dev/null
 state "$host" | jq -e '.logins == 1 and .failed == 0 and .sessions == 1' > /dev/null
+
+step "Refuse new token" "Creating a Jira token is refused in every spelling of the path that Jira takes, also with the basic and bearer logins; listing the tokens and a path that only resembles it are forwarded."
+n=0
+for path in /rest/pat/latest/tokens /rest/pat/1.0/tokens /REST/pat/latest/Tokens/ '//rest/pat/latest;x=1/tokens;y=2' /rest/pat/latest/tokens.json /rest/pat/latest/tokens.json/ '/rest/pat/latest/tokens.json;x=1.2' /rest/pat/latest/tokens/.json '/rest/pat/latest/tokens;x=%2Fy' '/rest/pat/latest/tokens;x=%5Cy' '/rest;x=%2Fpat%2Flatest%2Ftokens' /rest/pat/latest/%74okens; do
+  for login in jira basic bearer; do
+    n=$((n + 1))
+    box dev curl -s -i --max-time 10 --path-as-is --unix-socket /run/foblet/api.sock -H "Foblet-Login: $login" -H "Foblet-Address: https://$host" -H 'Content-Type: application/json' --data '{"name":"verify"}' "http://$host$path" > "$EVIDENCE/token$n.txt"
+    head -n 1 "$EVIDENCE/token$n.txt" | grep -q ' 502 '
+    grep -q 'foblet: creating a Jira token is not forwarded' "$EVIDENCE/token$n.txt"
+  done
+done
+stub requests "$host" | jq -e 'all(.[]; .method != "POST" or (.path | test("pat/"; "i") | not))' > /dev/null
+j api GET /rest/pat/latest/tokens > "$EVIDENCE/token-list.txt" 2>&1 || true
+stub requests "$host" | jq -e 'any(.[]; .method == "GET" and .path == "/rest/pat/latest/tokens")' > /dev/null
+j api PUT /files/rest.client/pat.tests/v1/tokens.go > "$EVIDENCE/token-like.txt" 2>&1 || true
+stub requests "$host" | jq -e 'any(.[]; .method == "PUT" and .path == "/files/rest.client/pat.tests/v1/tokens.go")' > /dev/null
 
 step "Front login" "A Jira behind a front login is reached with the front login as well as the session."
 jira-entry "$front" verify-login-user verify-login-pass verify-front-user:verify-front-pass

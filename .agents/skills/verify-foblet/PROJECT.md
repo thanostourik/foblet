@@ -82,6 +82,7 @@ source, and stops with an error when one is renamed or changed:
 | `forward/jira.go: failedLoginPause` (no login after a failed one) | 1 min | 3 s |
 | `forward/jira.go: wrongLoginPause` (no login after a wrong password) | 1 h | 6 s |
 | `forward/jira.go: youngSession` | 10 s | 2 s |
+| `address.go: idleTimeout` (a local address closes an idle connection) | 30 s | 6 s |
 
 Messages keep the product's words ("for a minute", "for an hour"). Timeouts that no feature waits on stay as they are
 (Jira answer 2 min, Passbolt client 30 s, service read timeouts).
@@ -136,7 +137,7 @@ request: `stub requests <host>`.
   `bin/release` wrote for the calling box's address; 404 when nothing was published for it.
 - Any other host: an echo of the request as JSON (method, host, path, query, headers, body). The query shapes the answer:
   `status=<code>`, `location=<url>`, `header=<Name>:<value>` (repeatable), `body=<text>` (sent as text instead of the
-  echo), `trailer=<Name>:<value>` (repeatable, after the body), `early=<Name>:<value>` (repeatable, a 103 answer with
+  echo; a request with a `Range` gets that part of it, and `gzip=1` sends it compressed), `trailer=<Name>:<value>` (repeatable, after the body), `early=<Name>:<value>` (repeatable, a 103 answer with
   these headers first), `wait=<ms>` (with `body`: the headers at once, the body that much later). `unread=<code>` on any host answers that
   status at once without reading the request's body (no 100 Continue); on an `h1-` host it is written on the
   connection, which then closes, since Go's HTTP/1.1 server would hold it back until the body arrives. On an `h1-` host, `upgrade=<text>` answers 101 to the protocol the request's `Upgrade` names

@@ -5,6 +5,7 @@
 # expects: the caller of an IPv4 connection is found in the IPv4 socket table (internal/peer/peer.go: LoopbackUID, socketOwner, procAddress) -> Refuse other user
 # expects: the caller of an IPv6 connection is found in the IPv6 socket table (internal/peer/peer.go: LoopbackUID, socketOwner, procAddress) -> Refuse other user
 # expects: the caller of an IPv4 address reached through an IPv6 socket is found in the IPv6 socket table (internal/peer/peer.go: LoopbackUID, socketOwner, procAddress) -> Refuse other user
+# expects: an idle connection is closed, also one of a user who was refused (internal/address/address.go: New) -> Close idle connection
 # expects: TRACE and CONNECT are not forwarded and are answered 405 (internal/address/address.go: New) -> Refuse TRACE and CONNECT
 # expects: a request with an Origin header or a Sec-Fetch-Site header is refused with 403 (internal/address/address.go: New) -> Refuse browser request
 # expects: a request with an absolute URI is refused with 400 (internal/address/address.go: New) -> Refuse absolute URI
@@ -66,6 +67,13 @@ mapped other > "$EVIDENCE/other-mapped.txt"
 head -n 1 "$EVIDENCE/other-mapped.txt" | grep -q ' 403 '
 grep -q 'only the user "dev" may use this address' "$EVIDENCE/other-mapped.txt"
 stub requests "$host" | jq -e 'all(.[]; .path != "/other4" and .path != "/other6")' > /dev/null
+
+step "Close idle connection" "The connection of another Linux user, left open after its 403, is closed by foblet once it has been idle."
+box other bash -c 'exec 3<> /dev/tcp/127.0.0.1/7412
+printf "GET /idle HTTP/1.1\r\nHost: 127.0.0.1:7412\r\n\r\n" >&3
+timeout 15 cat <&3 && echo "closed by foblet"' > "$EVIDENCE/idle.txt" || true
+head -n 1 "$EVIDENCE/idle.txt" | grep -q ' 403 '
+grep -q -x 'closed by foblet' "$EVIDENCE/idle.txt"
 
 step "Refuse TRACE and CONNECT" "TRACE and CONNECT are answered 405 and never reach the service."
 get trace -X TRACE "$local/trace"

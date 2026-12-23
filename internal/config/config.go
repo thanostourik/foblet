@@ -74,7 +74,7 @@ func (c *Config) validate() error {
 		address := c.Addresses[name]
 		where := "[address." + name + "]"
 		upstream, err := url.Parse(address.Upstream)
-		if err != nil || (upstream.Scheme != "http" && upstream.Scheme != "https") || upstream.Host == "" ||
+		if err != nil || upstream.Scheme != "https" || upstream.Host == "" ||
 			upstream.RawQuery != "" || upstream.Fragment != "" || upstream.User != nil {
 			return fmt.Errorf(`%s: "upstream" must look like https://host or https://host/path, got %q`, where, address.Upstream)
 		}

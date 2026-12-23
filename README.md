@@ -125,7 +125,8 @@ git = true
 - `[ssh] sign_commits`: `true` makes git sign every commit of every repo on the machine. Without
   it, git is still set up to sign with the first key when asked (`git commit -S`).
 - `[address.<name>]`: one local address, for a git server over HTTPS. The name is yours to choose.
-  - `upstream`: the real service, `https://host` or `https://host/path`.
+  - `upstream`: the real service, `https://host` or `https://host/path`. A plain `http://` address is
+    refused, because the login would cross the network unencrypted.
   - `port`: the port of the local address. It listens on `127.0.0.1` and `[::1]` only. Write it
     on its own line as `port = <number>`: other tools read these lines.
   - `login`: how the login is added.
@@ -140,7 +141,9 @@ git = true
 **What an address passes on.** The same as the service socket: it drops the caller's login header
 and cookie, never passes the service's `Set-Cookie`, trailers or 1xx answers back, does not forward
 `TRACE`, `CONNECT`, a protocol upgrade or a path with `..` in it, and replaces a login that the
-service sends back with `x` characters. git over HTTPS needs none of what it drops.
+service sends back with `x` characters. So that it can find that login, it always asks for the whole
+answer, uncompressed (it drops `Range`), and refuses an answer that comes back compressed or in part. git over
+HTTPS needs none of what it drops. A connection that is idle for 30 seconds is closed.
 
 After every change to the file, run `sudo foblet apply`.
 
@@ -197,6 +200,8 @@ for what you did not give.
 ```sh
 sudo foblet connect passbolt --url https://passbolt.example.com --key-file /root/passbolt-key.asc --passphrase-file /root/passbolt-pass.txt
 ```
+
+The address must be `https://`, or `http://` on this machine.
 
 The key and passphrase are saved in the store, so the service can log in after a reboot. Run the
 command again to connect to another account or server.
@@ -402,8 +407,10 @@ foblet jira --url https://jira.example.com search 'assignee = currentUser() AND 
   as plain text (Jira's wiki markup).
 - **Self-hosted Jira** logs in with a session, from the entry's username and password. The session
   stays in the service, and foblet logs in again when Jira ends it. A program's own login or logout
-  at `/rest/auth/1/session` (or `latest` in place of `1`) is refused, so it can't end the session or count as a failed login. A
-  host behind a front login gets that login too.
+  at `/rest/auth/<version>/session` is refused, so it can't end the session or count as a failed
+  login. A host behind a front login gets that login too.
+- Creating a personal access token (`/rest/pat/<version>/tokens`) is refused with any login, because
+  Jira's answer would hold a new login that the program can read.
 - **Jira Cloud** (`*.atlassian.net`) logs in with the entry's username as the account's email and
   its secret as an API token.
 - A redirect is followed only for a `GET` with no body, at most 10 times, and never from `https` to `http`. A
@@ -604,7 +611,9 @@ exec cat /etc/foblet-example/items.json
   login is refused. foblet drops any login header, cookie and `Foblet-` header the caller sends,
   never passes the service's `Set-Cookie`, trailers or 1xx answers back, does not forward `TRACE`, `CONNECT`, a protocol upgrade
   or a path with `..` in it, and replaces a login that the service sends back with `x` characters.
-  It does not follow redirects. By hand, with `curl`:
+  It drops `Range`, so an answer always comes whole and a partial download cannot be resumed, and it
+  refuses an answer that the service sent compressed or in part. The service has handled the request
+  by then, so do not repeat a write after that error. It does not follow redirects. By hand, with `curl`:
 
   ```sh
   curl --unix-socket /run/foblet/api.sock -H 'Foblet-Login: bearer' \
@@ -720,6 +729,11 @@ push to `main`; `sudo foblet update` uses the key built into the installed foble
   Docker install can become root. Rootless Docker closes that.
 - **Use is not limited.** A program of the configured user can use the key and the addresses for
   anything they allow. foblet stops reading, not use.
+- **Give each login the narrowest scopes that work.** A login that may create or rotate tokens can be
+  used through foblet to make a new one, and the answer holds that new token in a form foblet does
+  not know and cannot blank out. A GitLab token with the `api` or `self_rotate` scope can rotate
+  itself, for example. For git alone, `read_repository` and `write_repository` are enough. foblet
+  refuses only Jira's token creation.
 - **Until the source answers after a boot, entries from it are missing.** A request in the
   first 30 seconds waits for it. After that it fails until the source answers, and then works with
   no restart. Entries in the store are there at once. If you need `ssh` to repair the Passbolt or

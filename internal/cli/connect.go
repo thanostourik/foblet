@@ -167,6 +167,9 @@ func connectPassbolt(args []string) error {
 			return err
 		}
 	}
+	if !bitwarden.Encrypted(*address) {
+		return fmt.Errorf("foblet logs in to %s, so it must be an https:// address (or http:// on this machine)", *address)
+	}
 	if *keyFile == "" {
 		if !onTerminal() {
 			return errors.New("no terminal to ask on: give --key-file")
