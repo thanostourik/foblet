@@ -96,6 +96,8 @@ test "$(box root systemctl is-active foblet.service)" = active
 test "$(pid)" != "$before"
 
 step "Start a stopped service" "With the service stopped, install starts it again."
+# systemd refuses a sixth start within 10 seconds, and the steps above already made five
+box root systemctl reset-failed foblet.service
 box root systemctl stop foblet.service
 if box root systemctl is-active --quiet foblet.service; then exit 1; fi
 box root foblet install > "$EVIDENCE/start.txt" 2>&1
