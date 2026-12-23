@@ -46,6 +46,7 @@ type Server struct {
 
 	mu   sync.Mutex
 	made map[madeKey]forward.Login
+
 	redirectedBy map[string]string
 }
 

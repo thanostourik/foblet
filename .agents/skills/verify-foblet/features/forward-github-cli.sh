@@ -34,10 +34,11 @@ refused() {
   has refused "foblet: no login to add for $host"
   test "$(tail -n 1 "$EVIDENCE/refused.txt")" = 400
 }
-# from_box <host>: the requests this box made to the host
-from_box() { stub requests "$1" | jq -c --arg ip "$ip" '[.[] | select(.from == $ip)]'; }
+# from_box <host>: the requests this box made to the host. Docker gives a removed box's address to a later one
+from_box() { stub requests "$1" | jq -c --arg ip "$ip" --arg since "$since" '[.[] | select(.from == $ip and .time > $since)]'; }
 
 step "Start box" "A fresh box has the token in an entry, and gh installed with no login."
+since=$(date -u +%Y-%m-%dT%H:%M:%S)
 box up > /dev/null
 ip=$(box root hostname -I | tr -d ' \n')
 stub github "$token"
