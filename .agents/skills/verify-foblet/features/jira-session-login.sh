@@ -4,7 +4,7 @@
 # expects: view shows one issue with its links, attachments and comments (internal/cli/jira.go: view) -> View issue
 # expects: a self-hosted Jira is logged in with a session from the entry's username and password, and the session stays in the service (internal/forward/jira.go: jiraKind, internal/forward/jira.go: RoundTrip, internal/forward/jira.go: ensureSession, internal/forward/jira.go: current, internal/forward/jira.go: login, internal/forward/jira.go: postLogin) -> View issue
 # expects: a program's own login or logout at /rest/auth/1/session or latest is refused, and neither ends the session nor counts as a failed login (internal/forward/jira.go: RoundTrip, internal/forward/jira.go: changesJira) -> Refuse own login
-# expects: creating a Jira token is refused, with any version and spelling of the path and any login, and Jira never gets the request (internal/forward/relay.go: Exchange, internal/forward/jira.go: changesJira, isJiraResource) -> Refuse new token
+# expects: creating a Jira token is refused, with any version and spelling of the path and any login, and Jira never gets the request (internal/forward/relay.go: Exchange, internal/forward/jira.go: changesJira, jiraResource) -> Refuse new token
 # expects: a host behind a front login gets that login too (internal/api/api.go: exchange) -> Front login
 # expects: a request for an address with no entry is refused (internal/forward/jira.go: RoundTrip) -> No entry
 # expects: a login Jira rejects with 401 says so, and is not tried again until the entry changes, whatever the address is spelled like (internal/forward/jira.go: login, internal/forward/jira.go: postLogin, internal/forward/jira.go: jiraKind) -> Wrong password
