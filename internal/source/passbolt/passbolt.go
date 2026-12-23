@@ -42,7 +42,10 @@ func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 	items, unreadable, err := f.fetch(ctx)
 	// a new client next time, in case this one's session or caches are what failed; a fetch cut short says nothing about it
 	if err != nil && ctx.Err() == nil {
-		f.client, f.kept = nil, nil
+		f.client = nil
+	}
+	if errors.As(err, new(refusedError)) {
+		f.kept = nil
 	}
 	return items, unreadable, err
 }
@@ -62,7 +65,7 @@ func (f *Fetcher) fetch(ctx context.Context) ([]entry.Item, int, error) {
 			}
 			return nil, 0, err
 		}
-		f.client, f.kept = client, nil
+		f.client = client
 		sharedKeysCurrent = true
 	}
 	resources, err := f.client.GetResources(ctx, &api.GetResourcesOptions{ContainSecret: true})
