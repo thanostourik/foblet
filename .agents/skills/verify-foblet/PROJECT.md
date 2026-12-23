@@ -129,6 +129,8 @@ request: `stub requests <host>`.
   at `/rest/api/2/search/jql` with `nextPageToken`, attachments downloaded from `/rest/api/2/attachment/content/<id>`,
   which redirects (303) to `https://api.media.atlassian.com/file/<id>`; that host answers 400 when a login or cookie
   comes with the request.
+- `passbolt-<x>.example.com`: the run's Passbolt, passed through; `stub break <host> <path>` makes it answer 500 for one path.
+  `stub requests <host>` lists what foblet asked it.
 - `git*.example.com`: git over HTTPS (`git http-backend`) after `stub git-host <host> basic <user>:<pass>` or
   `bearer <token>`; 401 otherwise. `stub git-repo <host> <repo>` makes `<repo>.git` with one commit on `main`.
 - SSH on the stub (port 22, any name resolving to it, user `git` with `git-shell`): `stub ssh-key '<public key>'`,
