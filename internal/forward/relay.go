@@ -28,7 +28,7 @@ func Sender() Send {
 
 func Exchange(out *http.Request, login Login, send Send, secrets ...string) (*http.Response, error) {
 	// checked for every kind of login: Jira takes the basic one too
-	if changesJira(out, "pat", "tokens") {
+	if changesJira(out, newJiraToken) {
 		return nil, errNewToken
 	}
 	var response *http.Response
