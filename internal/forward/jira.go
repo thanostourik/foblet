@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path"
 	"regexp"
 	"sort"
 	"strings"
@@ -104,7 +103,7 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 	secrets := []string{using.Secret}
 	// a program's own login attempt would count as a failed login of the real account, and its
 	// logout would end the session for every other program
-	if changesJira(r, "auth", "session") {
+	if changesJira(r, ownJiraSession) {
 		return nil, secrets, errOwnLogin
 	}
 	var body []byte
@@ -161,29 +160,22 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 	return response, secrets, nil
 }
 
-var pathParameter = regexp.MustCompile(`(?i)(;|%3b)[^/]*`)
+var (
+	newJiraToken   = jiraResource("pat", "tokens")
+	ownJiraSession = jiraResource("auth", "session")
+)
 
-func changesJira(r *http.Request, api, resource string) bool {
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		return false
-	}
-	// Tomcat drops a ";" parameter before it decodes the path, so an encoded slash in one starts no
-	// segment there. A proxy that decodes first sees one, and a proxy that decodes only the "%3B" hands
-	// Tomcat a parameter
-	decodedLast, _ := url.PathUnescape(pathParameter.ReplaceAllString(r.URL.EscapedPath(), ""))
-	return isJiraResource(decodedLast, api, resource) || isJiraResource(r.URL.Path, api, resource)
+// jiraResource matches the decoded path of a resource with any version, since Jira also answers
+// "latest", and with an extension such as ".json", which Jira takes off. Direct or behind a proxy that
+// decodes some of the path, Jira sees different slashes inside a ";" parameter, so one may hold any text.
+func jiraResource(api, resource string) *regexp.Regexp {
+	const separator = `[/\\.]*(;.*)?[/\\][/\\.]*`
+	return regexp.MustCompile(`(?is)(^|[/\\])rest` + separator + api + separator + `[^/\\;]+` + separator + resource +
+		`[/\\.]*(\.[^/\\;.]*)?[/\\.]*(;.*)?$`)
 }
 
-func isJiraResource(jiraPath, api, resource string) bool {
-	jiraPath = strings.Join(PathSegments(jiraPath), "/")
-	// Jira takes an extension, such as ".json", off the end of a REST path
-	segments := PathSegments(strings.TrimSuffix(jiraPath, path.Ext(jiraPath)))
-	if len(segments) < 4 {
-		return false
-	}
-	// any version: Jira also answers /rest/auth/latest/session, and any version number in that place
-	last := segments[len(segments)-4:]
-	return strings.EqualFold(last[0], "rest") && strings.EqualFold(last[1], api) && strings.EqualFold(last[3], resource)
+func changesJira(r *http.Request, resource *regexp.Regexp) bool {
+	return r.Method != http.MethodGet && r.Method != http.MethodHead && resource.MatchString(r.URL.Path)
 }
 
 func (j *jiraSession) ensureSession(ctx context.Context, using entry.Entry, ended int, send Send) (int, error) {
