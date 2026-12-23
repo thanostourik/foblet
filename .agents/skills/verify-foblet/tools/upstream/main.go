@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,6 +52,8 @@ type stub struct {
 	jira     map[string]*jiraHost
 	requests map[string][]seen
 	files    map[string]attachmentFile
+	// githubTokens are the tokens api.github.com and uploads.github.com take
+	githubTokens map[string]bool
 }
 
 type jiraConfig struct {
@@ -153,7 +156,8 @@ var linkTypes = map[string][2]string{
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
-	s := &stub{jira: map[string]*jiraHost{}, requests: map[string][]seen{}, files: map[string]attachmentFile{}}
+	s := &stub{jira: map[string]*jiraHost{}, requests: map[string][]seen{}, files: map[string]attachmentFile{},
+		githubTokens: map[string]bool{}}
 	go func() {
 		log.Fatal(http.ListenAndServe(":8080", http.HandlerFunc(s.admin)))
 	}()
@@ -234,6 +238,10 @@ func (s *stub) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case slices.Contains(githubDownloads, host):
+		s.githubDownload(w, r, host)
+	case host == githubUploads, host == githubAPI && r.URL.Path != "/repos/thanostourik/foblet/releases/latest":
+		s.githubAPIServe(w, r, host, body)
 	case host == githubAPI || host == "github.com":
 		s.github(w, r, host)
 	case host == mediaHost:
@@ -365,10 +373,6 @@ func echo(w http.ResponseWriter, r *http.Request, body []byte) {
 func (s *stub) github(w http.ResponseWriter, r *http.Request, host string) {
 	folder := filepath.Join(dataDir, "github", remoteIP(r))
 	if host == githubAPI {
-		if r.URL.Path != "/repos/thanostourik/foblet/releases/latest" {
-			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
-			return
-		}
 		data, err := os.ReadFile(filepath.Join(folder, "latest.json"))
 		if err != nil {
 			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
@@ -1176,6 +1180,9 @@ func (s *stub) admin(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, list)
 	case parts[0] == "requests" && r.Method == http.MethodDelete:
 		delete(s.requests, host)
+		w.WriteHeader(http.StatusNoContent)
+	case parts[0] == "github" && r.Method == http.MethodPut:
+		s.githubTokens[parts[1]] = true
 		w.WriteHeader(http.StatusNoContent)
 	case parts[0] == "jira" && len(parts) == 2 && r.Method == http.MethodPut:
 		var config jiraConfig

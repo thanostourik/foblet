@@ -17,7 +17,7 @@ Isolation level: full. Each run owns a Docker network with no way out (`--intern
 - Markers: every container and the network carry the label `verify-foblet.run=<run id>`; names start with
   `verify-foblet-<run id>-`; boxes also carry `verify-foblet.feature=<feature>`. Run folder `.cache/run/<run id>/`.
 - Nothing is published on the host, so no port can clash and lanes are possible. No box can reach the internet:
-  `*.example.com`, `*.atlassian.net` and `*.github.com` resolve to the stub (its dnsmasq), `passbolt.example.com` to
+  `*.example.com`, `*.atlassian.net`, `*.github.com` and GitHub's download hosts resolve to the stub (its dnsmasq), `passbolt.example.com` to
   the run's Passbolt, `vault.example.com` to the run's Vaultwarden, anything else fails.
 - Rootless Docker: `--privileged` in a box gives root only inside the box's user namespace, mapped to the developer's own
   user. The box's systemd, users and files never touch the host.
@@ -42,7 +42,7 @@ Isolation level: full. Each run owns a Docker network with no way out (`--intern
 - `VERIFY_APP=dev` and `VERIFY_APP=build` run that same build: foblet is a Go program with no dev server. For the same
   reason `reloads` is empty, so a second `up` always calls `launch.sh` in full.
 - Build cache shared by runs and lanes, which `cleanup.sh` leaves: the box image `verify-foblet-box:<hash>` (Ubuntu 26.04
-  with systemd, OpenSSH, git, curl, jq, openssl, dnsmasq; label `verify-foblet.cache=1`), `.cache/build/`, and the
+  with systemd, OpenSSH, git, curl, jq, openssl, dnsmasq, and `gh` 2.108.0 from its release, checked by checksum; label `verify-foblet.cache=1`), `.cache/build/`, and the
   release key `.cache/release-key/`.
 - First `bin/verify up` with images and builds cached: 10 s. With no build cache: about 50 s more (box image 40 s, Go
   builds 5 s). A second `up`: 0.5 s. A second `up` rebuilds foblet when `go.mod`, `go.sum`, `main.go`, `internal/` or
@@ -105,8 +105,8 @@ Checked once against the official `bw` CLI 2025.12.0: it read every kind of item
 item `bw` made.
 
 **The stub** (`tools/upstream/main.go`, one Go program in `verify-foblet-<id>-stub`) answers HTTPS on 443 with a
-certificate of the run's CA for `*.example.com`, `*.atlassian.net`, `api.media.atlassian.com`, `api.github.com` and
-`github.com`, chosen by the request's host. It stores state in memory per host, lost when it restarts. It records every
+certificate of the run's CA for `*.example.com`, `*.atlassian.net`, `api.media.atlassian.com`, `github.com`, `*.github.com` and
+GitHub's download hosts, chosen by the request's host. It stores state in memory per host, lost when it restarts. It records every
 request: `stub requests <host>`.
 
 - `jira*.example.com`, set up first with `stub jira <host> '<json>'` (or `jira-entry`): a self-hosted Jira. Session login
@@ -137,6 +137,12 @@ request: `stub requests <host>`.
   `stub ssh-repo <repo>`.
 - `api.github.com/repos/thanostourik/foblet/releases/latest` and `github.com/.../releases/download/...`: what
   `bin/release` wrote for the calling box's address; 404 when nothing was published for it.
+- Everything else on `api.github.com`, and `uploads.github.com` (`tools/upstream/github.go`): the calls `gh` makes about the
+  repository `octo/demo`, for the tokens set with `stub github <token>`; 401 for any other token. Logs, release assets and archives
+  redirect to `productionresultssa0.blob.core.windows.net`, `release-assets.githubusercontent.com` and `codeload.github.com`, as
+  GitHub does (the last two checked against GitHub on 2026-12-23); those answer 400 when a login comes with the request. GraphQL answers by operation name with one fixed pull request
+  and issue, and does not check the query. `/stub/echo-login` sends the login back. All boxes share these hosts: pick a box's
+  requests by `from`.
 - Any other host: an echo of the request as JSON (method, host, path, query, headers, body). The query shapes the answer:
   `status=<code>`, `location=<url>`, `header=<Name>:<value>` (repeatable), `body=<text>` (sent as text instead of the
   echo; a request with a `Range` gets that part of it, and `gzip=1` sends it compressed), `trailer=<Name>:<value>` (repeatable, after the body), `early=<Name>:<value>` (repeatable, a 103 answer with

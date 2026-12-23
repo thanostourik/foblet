@@ -18,7 +18,7 @@
 # expects: a host is kept in lower case and without :443, and other ports are kept (internal/module/module.go: HostKey) -> Add module with hosts
 # expects: a host listed twice in a module, in any case or with :443, is refused (internal/module/module.go: Parse, internal/module/module.go: HostKey) -> Refuse bad module files
 # expects: a blank login is refused (internal/module/module.go: Parse) -> Refuse bad module files
-# expects: a type other than basic, or none, is refused (internal/module/module.go: Parse) -> Refuse bad module files
+# expects: a type other than basic or bearer, or none, is refused (internal/module/module.go: Parse) -> Refuse bad module files
 # expects: a module that is installed skips files that are not .toml and folders (internal/module/module.go: Load) -> Add module with hosts
 # expects: two modules that put a front login on one host are refused, and the second is not installed (internal/module/module.go: Load) -> Refuse a host in two modules
 # expects: a module file that is added again replaces the installed file of its name, so it does not clash with itself (internal/module/module.go: Load) -> Add module again with more hosts
@@ -66,8 +66,8 @@ refuse "$p-nofront" $'# nothing here\n' 'a module file needs a [front] section'
 refuse "$p-nohosts" "$(mod '' "$gate")" '[front] "hosts" needs at least one host name'
 refuse "$p-twice" "$(mod '"A.example.com", "a.example.com:443"' "$gate")" "module \"$p-twice\" lists a.example.com twice"
 refuse "$p-blank" "$(mod '"a.example.com"' '  ')" '[front] "login" must name the entry of the front login'
-refuse "$p-bearer" "$(mod '"a.example.com"' "$gate" bearer)" '[front] "type" can only be "basic", got "bearer"'
-refuse "$p-notype" $'[front]\nhosts = ["a.example.com"]\nlogin = "x"\n' '[front] "type" can only be "basic", got ""'
+refuse "$p-digest" "$(mod '"a.example.com"' "$gate" digest)" '[front] "type" can only be "basic" or "bearer", got "digest"'
+refuse "$p-notype" $'[front]\nhosts = ["a.example.com"]\nlogin = "x"\n' '[front] "type" can only be "basic" or "bearer", got ""'
 
 step "Refuse bad host names" "A host with a path, a user part, no name before its port, or a trailing colon is refused with the hint to use host names."
 for host in 'a.example.com/path' 'user@a.example.com' ':8443' 'a.example.com:'; do

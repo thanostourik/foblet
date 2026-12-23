@@ -46,6 +46,7 @@ type Server struct {
 
 	mu   sync.Mutex
 	made map[madeKey]forward.Login
+	redirectedBy map[string]string
 }
 
 type madeKey struct {
@@ -63,7 +64,7 @@ type callerKey struct{}
 
 func New(lookup entry.Lookup, settings func() Settings) *Server {
 	return &Server{lookup: lookup, settings: settings, made: map[madeKey]forward.Login{},
-		send: forward.Sender()}
+		redirectedBy: map[string]string{}, send: forward.Sender()}
 }
 
 func (s *Server) HTTPServer() *http.Server {
@@ -138,7 +139,7 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 	name, address := r.Header.Get(loginHeader), r.Header.Get(addressHeader)
 	switch {
 	case name == "" && address == "":
-		if to.front == nil {
+		if to.front == nil && !s.redirectedTo(r, now) {
 			return route{}, http.StatusBadRequest, fmt.Errorf("no login to add for %s: name one with the %s and %s headers", r.Host, loginHeader, addressHeader)
 		}
 		return to, 0, nil
@@ -195,7 +196,11 @@ func (s *Server) exchange(out *http.Request, to route, send forward.Send) (*http
 	frontSecrets := []string{front.Secret, forward.BasicValue(front.Username, front.Secret)}
 	sendWithFront := func(r *http.Request) (*http.Response, error) {
 		withFront := r.Clone(r.Context())
-		withFront.SetBasicAuth(front.Username, front.Secret)
+		if to.front.Front.Type == module.Bearer {
+			withFront.Header.Set("Authorization", "Bearer "+front.Secret)
+		} else {
+			withFront.SetBasicAuth(front.Username, front.Secret)
+		}
 		response, err := send(withFront)
 		// a login may keep this error after the front login's entry has changed
 		if err != nil {
@@ -203,5 +208,32 @@ func (s *Server) exchange(out *http.Request, to route, send forward.Send) (*http
 		}
 		return response, nil
 	}
-	return forward.Exchange(out, to.login, sendWithFront, frontSecrets...)
+	response, err := forward.Exchange(out, to.login, sendWithFront, frontSecrets...)
+	if err == nil && to.front.Front.Type == module.Bearer && response.StatusCode/100 == 3 {
+		s.keepRedirect(to.target, response.Header.Get("Location"))
+	}
+	return response, err
+}
+
+func (s *Server) keepRedirect(from *url.URL, location string) {
+	to, err := from.Parse(location)
+	if err != nil || to.Scheme != "https" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.redirectedBy[module.HostKey(to.Host)] = from.Host
+}
+
+// redirectedTo lets a program such as gh, which sends every request to the socket, follow a
+// redirect with no login. Any other host stays refused: the socket is not an open proxy.
+func (s *Server) redirectedTo(r *http.Request, now Settings) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	s.mu.Lock()
+	from := s.redirectedBy[module.HostKey(r.Host)]
+	s.mu.Unlock()
+	front, ok := module.FrontFor(now.Modules, from)
+	return ok && front.Front.Type == module.Bearer
 }

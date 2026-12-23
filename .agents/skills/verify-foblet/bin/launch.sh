@@ -43,7 +43,7 @@ tools=$cache/build/tools-$tools_hash
 if [[ ! -x "$tools/vwadmin" ]]; then
   echo "building the stub tools $tools_hash"
   mkdir -p "$tools"
-  (cd "$root" && CGO_ENABLED=0 go build -o "$tools/upstream.tmp" ./.agents/skills/verify-foblet/tools/upstream/main.go &&
+  (cd "$root" && CGO_ENABLED=0 go build -o "$tools/upstream.tmp" ./.agents/skills/verify-foblet/tools/upstream/{main,github}.go &&
     CGO_ENABLED=0 go build -o "$tools/pbadmin.tmp" ./.agents/skills/verify-foblet/tools/pbadmin/main.go &&
     CGO_ENABLED=0 go build -o "$tools/vwadmin.tmp" ./.agents/skills/verify-foblet/tools/vwadmin/main.go)
   cp "$VERIFY_SKILL/tools/box/stub-start.sh" "$tools/stub-start.sh"
@@ -60,7 +60,7 @@ if [[ ! -s "$run/certs/server.crt" ]]; then
     -keyout "$certs/ca.key" -out "$certs/ca.crt"
   openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -subj "/CN=verify-foblet stub" \
     -keyout "$certs/server.key" -out "$certs/server.csr"
-  printf 'subjectAltName=DNS:passbolt.example.com,DNS:example.com,DNS:*.example.com,DNS:*.atlassian.net,DNS:api.media.atlassian.com,DNS:api.github.com,DNS:github.com\nextendedKeyUsage=serverAuth\n' > "$certs/san.ext"
+  printf 'subjectAltName=DNS:passbolt.example.com,DNS:example.com,DNS:*.example.com,DNS:*.atlassian.net,DNS:api.media.atlassian.com,DNS:github.com,DNS:*.github.com,DNS:*.githubusercontent.com,DNS:*.blob.core.windows.net\nextendedKeyUsage=serverAuth\n' > "$certs/san.ext"
   openssl x509 -req -in "$certs/server.csr" -CA "$certs/ca.crt" -CAkey "$certs/ca.key" -CAcreateserial -days 30 \
     -extfile "$certs/san.ext" -out "$certs/server.crt.tmp"
   mv "$certs/server.crt.tmp" "$certs/server.crt"
