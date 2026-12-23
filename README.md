@@ -78,7 +78,7 @@ This copies the program to `/usr/local/bin/foblet`, creates the `foblet` user, t
 `--user`, the user who ran `sudo` is used. The downloaded folder can be deleted afterwards. Later
 versions come with `sudo foblet update`.
 
-To build it yourself instead, use Go 1.26.10 or newer (an older Go, from 1.21 on, downloads the
+To build it yourself instead, use Go 1.26.12 or newer (an older Go, from 1.21 on, downloads the
 right version by itself), then run the result's `install` the same way:
 
 ```sh
