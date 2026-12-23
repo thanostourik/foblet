@@ -18,6 +18,11 @@ import (
 
 const extension = ".toml"
 
+const (
+	Basic  = "basic"
+	Bearer = "bearer"
+)
+
 type Module struct {
 	Name  string `toml:"-"`
 	Front Front  `toml:"front"`
@@ -89,8 +94,8 @@ func Parse(name string, data []byte) (Module, error) {
 	if strings.TrimSpace(front.Login) == "" {
 		return module, fmt.Errorf(`module %q: [front] "login" must name the entry of the front login`, name)
 	}
-	if front.Type != "basic" {
-		return module, fmt.Errorf(`module %q: [front] "type" can only be "basic", got %q`, name, front.Type)
+	if front.Type != Basic && front.Type != Bearer {
+		return module, fmt.Errorf(`module %q: [front] "type" can only be "basic" or "bearer", got %q`, name, front.Type)
 	}
 	return module, nil
 }

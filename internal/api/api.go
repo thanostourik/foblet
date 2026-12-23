@@ -24,6 +24,7 @@ import (
 const (
 	loginHeader   = "Foblet-Login"
 	addressHeader = "Foblet-Address"
+	followWithin  = time.Minute
 )
 
 // logins are the kinds of service login a request can name. A module adds its own kind here.
@@ -46,6 +47,13 @@ type Server struct {
 
 	mu   sync.Mutex
 	made map[madeKey]forward.Login
+
+	redirects map[string]redirect
+}
+
+type redirect struct {
+	from  string
+	until time.Time
 }
 
 type madeKey struct {
@@ -63,7 +71,7 @@ type callerKey struct{}
 
 func New(lookup entry.Lookup, settings func() Settings) *Server {
 	return &Server{lookup: lookup, settings: settings, made: map[madeKey]forward.Login{},
-		send: forward.Sender()}
+		redirects: map[string]redirect{}, send: forward.Sender()}
 }
 
 func (s *Server) HTTPServer() *http.Server {
@@ -95,6 +103,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	forward.Forward(w, r, to.target, func(out *http.Request) (*http.Response, error) {
+		if to.login == nil && to.front == nil {
+			return s.exchange(out, to, s.send)
+		}
 		attributes := []any{"program", caller.Program, "pid", caller.PID}
 		if to.login != nil {
 			attributes = append(attributes, "login", activity.EntryKey(to.address))
@@ -138,7 +149,7 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 	name, address := r.Header.Get(loginHeader), r.Header.Get(addressHeader)
 	switch {
 	case name == "" && address == "":
-		if to.front == nil {
+		if to.front == nil && !s.redirectedTo(r, now) {
 			return route{}, http.StatusBadRequest, fmt.Errorf("no login to add for %s: name one with the %s and %s headers", r.Host, loginHeader, addressHeader)
 		}
 		return to, 0, nil
@@ -192,10 +203,18 @@ func (s *Server) exchange(out *http.Request, to route, send forward.Send) (*http
 	if err != nil {
 		return nil, fmt.Errorf("the front login of the module %q: %w", to.front.Name, err)
 	}
+	// HTTP/1.1 sends a header without the spaces around it, and an answer must be searched for what was sent
+	if to.front.Front.Type == module.Bearer {
+		front.Secret = strings.TrimSpace(front.Secret)
+	}
 	frontSecrets := []string{front.Secret, forward.BasicValue(front.Username, front.Secret)}
 	sendWithFront := func(r *http.Request) (*http.Response, error) {
 		withFront := r.Clone(r.Context())
-		withFront.SetBasicAuth(front.Username, front.Secret)
+		if to.front.Front.Type == module.Bearer {
+			withFront.Header.Set("Authorization", "Bearer "+front.Secret)
+		} else {
+			withFront.SetBasicAuth(front.Username, front.Secret)
+		}
 		response, err := send(withFront)
 		// a login may keep this error after the front login's entry has changed
 		if err != nil {
@@ -203,5 +222,33 @@ func (s *Server) exchange(out *http.Request, to route, send forward.Send) (*http
 		}
 		return response, nil
 	}
-	return forward.Exchange(out, to.login, sendWithFront, frontSecrets...)
+	response, err := forward.Exchange(out, to.login, sendWithFront, frontSecrets...)
+	if err == nil && to.front.Front.Type == module.Bearer && response.StatusCode/100 == 3 {
+		s.keepRedirect(to.target, response.Header.Get("Location"))
+	}
+	return response, err
+}
+
+func (s *Server) keepRedirect(from *url.URL, location string) {
+	to, err := from.Parse(location)
+	if err != nil || to.Scheme != "https" {
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.redirects, func(_ string, old redirect) bool { return now.After(old.until) })
+	s.redirects[module.HostKey(to.Host)] = redirect{from: from.Host, until: now.Add(followWithin)}
+}
+
+// Deliberate: only hosts that a redirect named, as the socket must not become an open proxy.
+func (s *Server) redirectedTo(r *http.Request, now Settings) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	s.mu.Lock()
+	last := s.redirects[module.HostKey(r.Host)]
+	s.mu.Unlock()
+	front, ok := module.FrontFor(now.Modules, last.from)
+	return ok && front.Front.Type == module.Bearer && time.Now().Before(last.until)
 }

@@ -12,6 +12,7 @@
 #                                      path (such as /metadata/keys.json), or for none again
 #   stub git-host <host> basic <user>:<password> | bearer <token>    git over HTTPS on <host> takes this login
 #   stub git-repo <host> <repo>        a fresh bare repo <repo>.git on <host> (replaces one left by a run before), with one commit on main holding README.md
+#   stub github <token>                api.github.com and uploads.github.com take this token, for the repository octo/demo
 #   stub ssh-key <public key line>     let that key log in as git@<stub> over SSH (git-shell)
 #   stub ssh-repo <repo>               a bare repo /home/git/<repo>.git, with one commit on main
 #   stub sh <command>                  run a shell command in the stub container
@@ -44,6 +45,7 @@ case $command in
     admin DELETE "/jira/${1:?usage: stub forget <host>}" > /dev/null
     admin DELETE "/requests/$1" > /dev/null ;;
   break) docker exec "$VERIFY_STUB" sh -c "mkdir -p /data/broken && echo '${2:-}' > '/data/broken/${1:?usage: stub break <host> [<path>]}'" ;;
+  github) admin PUT "/github/${1:?usage: stub github <token>}" ;;
   git-host)
     host=${1:?usage: stub git-host <host> basic|bearer <value>} kind=${2:?} value=${3:?}
     docker exec "$VERIFY_STUB" sh -c "mkdir -p '/data/git/$host' && printf '%s %s\n' '$kind' '$value' > '/data/git/$host/auth'" ;;

@@ -27,6 +27,7 @@ shorten internal/forward/jira.go failedLoginPause 'time\.Minute' '3 * time.Secon
 shorten internal/forward/jira.go wrongLoginPause 'time\.Hour' '6 * time.Second'
 shorten internal/forward/jira.go youngSession '10 \* time\.Second' '2 * time.Second'
 shorten internal/address/address.go idleTimeout '30 \* time\.Second' '6 * time.Second'
+shorten internal/api/api.go followWithin 'time\.Minute' '6 * time.Second'
 cp "$cache/release-key/public.pem" "$src/internal/cli/release-key.pem"
 mkdir -p "$(dirname "$out")"
 (cd "$src" && CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/thanostourik/foblet/internal/cli.version=$version" -o "$out.tmp.$$" .)
