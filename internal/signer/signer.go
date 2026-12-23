@@ -14,6 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
+	"github.com/thanostourik/foblet/internal/activity"
 	"github.com/thanostourik/foblet/internal/entry"
 	"github.com/thanostourik/foblet/internal/peer"
 )
@@ -47,7 +48,7 @@ func New(names []string, lookup entry.Lookup) *Signer {
 
 func (s *Signer) Serve(conn net.Conn, allowedUID int) {
 	defer conn.Close()
-	uid, err := peer.UnixUID(conn)
+	uid, pid, err := peer.UnixCaller(conn)
 	if err != nil {
 		log.Printf("signer: refused a connection: %v", err)
 		return
@@ -56,7 +57,13 @@ func (s *Signer) Serve(conn net.Conn, allowedUID int) {
 		log.Printf("signer: refused a connection from user id %d", uid)
 		return
 	}
-	agent.ServeAgent(s, conn)
+	agent.ServeAgent(connection{Signer: s, program: peer.ProgramName(pid), pid: pid}, conn)
+}
+
+type connection struct {
+	*Signer
+	program string
+	pid     int
 }
 
 func (s *Signer) Status(ctx context.Context) []KeyStatus {
@@ -129,11 +136,20 @@ func (s *Signer) List() ([]*agent.Key, error) {
 	return keys, nil
 }
 
-func (s *Signer) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
-	return s.SignWithFlags(key, data, 0)
+func (c connection) Sign(key ssh.PublicKey, data []byte) (*ssh.Signature, error) {
+	return c.SignWithFlags(key, data, 0)
 }
 
-func (s *Signer) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.SignatureFlags) (*ssh.Signature, error) {
+func (c connection) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.SignatureFlags) (*ssh.Signature, error) {
+	name, signature, err := c.sign(key, data, flags)
+	if err != nil {
+		return nil, err
+	}
+	activity.Used(append([]any{"program", c.program, "pid", c.pid, "key", name}, purpose(data)...)...)
+	return signature, nil
+}
+
+func (s *Signer) sign(key ssh.PublicKey, data []byte, flags agent.SignatureFlags) (string, *ssh.Signature, error) {
 	wanted := key.Marshal()
 	for _, name := range s.names {
 		candidate, _, err := s.load(context.Background(), name)
@@ -148,11 +164,13 @@ func (s *Signer) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.Signa
 			algorithm = ssh.KeyAlgoRSASHA256
 		}
 		if algorithmSigner, ok := candidate.(ssh.AlgorithmSigner); ok && algorithm != "" {
-			return algorithmSigner.SignWithAlgorithm(nil, data, algorithm)
+			signature, err := algorithmSigner.SignWithAlgorithm(nil, data, algorithm)
+			return name, signature, err
 		}
-		return candidate.Sign(nil, data)
+		signature, err := candidate.Sign(nil, data)
+		return name, signature, err
 	}
-	return nil, errors.New("foblet has no such key")
+	return "", nil, errors.New("foblet has no such key")
 }
 
 var errSignOnly = errors.New("foblet only lists its keys and signs with them")

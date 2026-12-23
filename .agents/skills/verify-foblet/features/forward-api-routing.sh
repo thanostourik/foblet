@@ -2,7 +2,7 @@
 # touches: internal/api/api.go internal/forward/paths.go internal/peer/peer.go
 # covers: api.sock request
 # expects: a module's request over api.sock names its service login with Foblet-Login and Foblet-Address, and gets that login (internal/api/api.go: route, internal/forward/relay.go: outgoing, internal/forward/relay.go: relay) -> Basic login sent, Bearer login sent, Front only, Refuse methods and upgrade, Refuse request shapes, Refuse missing headers, Refuse stay under address
-# expects: only the configured user may use api.sock: root and any other user are refused with 403 and the connection is closed (internal/api/api.go: ServeHTTP, internal/peer/peer.go: UnixUID) -> Refuse other users
+# expects: only the configured user may use api.sock: root and any other user are refused with 403 and the connection is closed (internal/api/api.go: ServeHTTP, internal/peer/peer.go: UnixCaller) -> Refuse other users
 # expects: every refusal is answered with foblet's message in plain text (internal/api/api.go: fail) -> Refuse other users, Refuse methods and upgrade
 # expects: TRACE and CONNECT are refused with 405 (internal/api/api.go: route) -> Refuse methods and upgrade
 # expects: a protocol upgrade is refused with 400 (internal/api/api.go: route) -> Refuse methods and upgrade

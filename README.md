@@ -622,6 +622,41 @@ exec cat /etc/foblet-example/items.json
 - **Another program that wants an SSH agent:** start it with
   `SSH_AUTH_SOCK=/run/foblet/ssh.sock`.
 
+## What was used
+
+The service writes one line to the systemd journal each time a login or a key is used:
+
+```sh
+journalctl -u foblet | grep 'INFO used'
+```
+
+```text
+Dec 23 10:14:02 laptop foblet[812]: INFO used program=curl pid=4121 login=https://gitlab.example.com method=GET url=https://gitlab.example.com/api/v4/user status=200
+Dec 23 10:14:09 laptop foblet[812]: INFO used address=gitlab login=https://gitlab.example.com method=POST url=https://gitlab.example.com/team/app.git/git-receive-pack status=200
+Dec 23 10:15:31 laptop foblet[812]: INFO used program=ssh pid=4130 key=ssh-key for="ssh login" user=root server=SHA256:uNiVztksCsDhcc0u9e8BgrJXVGDgUT2kZZJgnzJ7sgQ
+Dec 23 10:16:12 laptop foblet[812]: INFO used program=ssh-keygen pid=4144 key=ssh-key for="git commit or tag"
+```
+
+- **A request** shows the entry of the login (`login`), of the front login (`front`), or both, and the
+  status the service answered with. `status=failed` means foblet has no answer to pass on: the
+  request may still have reached the service.
+- **A signature** shows the name of the key and what the signed data says it is for: an `ssh login` with
+  the user name on the server, and the fingerprint of the server's host key when `ssh` includes it, a
+  `git commit or tag`, a `file` signed with `ssh-keygen -Y sign`, or `unknown`.
+- **`program` is information, not proof.** It is the name the program gives itself, read when it
+  connects, and a program can choose any name. It is empty when the program had already ended.
+  `pid` comes from Linux. A git request through a local address shows only the address: Linux tells
+  foblet which user made it, not which program.
+- **Never logged:** what follows the `?` in an address, headers, bodies, and any username or secret of
+  an entry. A path is logged. A run of 20 or more letters and digits in it is cut to its first 7
+  characters, since it may be a token. A secret in a path that looks different is logged as it is.
+- **Who can read it:** root, and members of the groups that may read the system's journal (`adm`,
+  `systemd-journal` or `wheel`, depending on the distribution). Your programs can read it if you can,
+  but cannot change it. Use `-u foblet`: only the service and systemd can write lines that it shows.
+- **How long it is kept** is up to the journal's settings, `/etc/systemd/journald.conf`. By default the
+  journal also drops lines of a service that writes more than 10,000 in 30 seconds, and says how
+  many. A program that wants to hide a use can send that many requests.
+
 ## Removing foblet
 
 ```sh
@@ -728,7 +763,8 @@ push to `main`; `sudo foblet update` uses the key built into the installed foble
 - **Anything that makes a user root defeats foblet.** A user in the `docker` group of a normal
   Docker install can become root. Rootless Docker closes that.
 - **Use is not limited.** A program of the configured user can use the key and the addresses for
-  anything they allow. foblet stops reading, not use.
+  anything they allow. foblet stops reading, not use. It does log each use: see
+  [What was used](#what-was-used).
 - **Give each login the narrowest scopes that work.** A login that may create or rotate tokens can be
   used through foblet to make a new one, and the answer holds that new token in a form foblet does
   not know and cannot blank out. A GitLab token with the `api` or `self_rotate` scope can rotate

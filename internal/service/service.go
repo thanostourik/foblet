@@ -332,7 +332,7 @@ func (s *service) control() *http.Server {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
-			uid, err := peer.UnixUID(conn)
+			uid, _, err := peer.UnixCaller(conn)
 			if err != nil {
 				uid = -1
 			}

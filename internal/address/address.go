@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/thanostourik/foblet/internal/activity"
 	"github.com/thanostourik/foblet/internal/config"
 	"github.com/thanostourik/foblet/internal/entry"
 	"github.com/thanostourik/foblet/internal/forward"
@@ -113,6 +114,7 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 			}
 			forward.Forward(w, r, a.target(r), func(out *http.Request) (*http.Response, error) {
 				response, err := forward.Exchange(out, a.login, a.send)
+				activity.Request(out, response, err, "address", a.name, "login", a.config.LoginKey())
 				if err != nil {
 					return nil, err
 				}

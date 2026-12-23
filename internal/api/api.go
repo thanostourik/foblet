@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/thanostourik/foblet/internal/activity"
 	"github.com/thanostourik/foblet/internal/entry"
 	"github.com/thanostourik/foblet/internal/forward"
 	"github.com/thanostourik/foblet/internal/module"
@@ -52,12 +53,18 @@ type madeKey struct {
 }
 
 type route struct {
-	target *url.URL
-	front  *module.Module
-	login  forward.Login
+	target  *url.URL
+	front   *module.Module
+	login   forward.Login
+	address string
 }
 
-type uidKey struct{}
+type callerKey struct{}
+
+type caller struct {
+	uid, pid int
+	program  string
+}
 
 func New(lookup entry.Lookup, settings func() Settings) *Server {
 	return &Server{lookup: lookup, settings: settings, made: map[madeKey]forward.Login{},
@@ -70,18 +77,19 @@ func (s *Server) HTTPServer() *http.Server {
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
-			uid, err := peer.UnixUID(conn)
+			uid, pid, err := peer.UnixCaller(conn)
 			if err != nil {
 				uid = -1
 			}
-			return context.WithValue(ctx, uidKey{}, uid)
+			return context.WithValue(ctx, callerKey{}, caller{uid: uid, pid: pid, program: peer.ProgramName(pid)})
 		},
 	}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := s.settings()
-	if uid, _ := r.Context().Value(uidKey{}).(int); uid != now.UID {
+	from, _ := r.Context().Value(callerKey{}).(caller)
+	if from.uid != now.UID {
 		w.Header().Set("Connection", "close")
 		fail(w, http.StatusForbidden, fmt.Errorf("only the user %q may use foblet's logins", now.User))
 		return
@@ -91,7 +99,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, status, err)
 		return
 	}
-	forward.Forward(w, r, to.target, func(out *http.Request) (*http.Response, error) { return s.exchange(out, to) })
+	forward.Forward(w, r, to.target, func(out *http.Request) (*http.Response, error) {
+		response, err := s.exchange(out, to)
+		attributes := []any{"program", from.program, "pid", from.pid}
+		if to.login != nil {
+			attributes = append(attributes, "login", to.address)
+		}
+		if to.front != nil {
+			attributes = append(attributes, "front", to.front.Front.Login)
+		}
+		activity.Request(out, response, err, attributes...)
+		return response, err
+	})
 }
 
 func fail(w http.ResponseWriter, status int, err error) {
@@ -152,6 +171,7 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 		return route{}, http.StatusBadGateway, err
 	}
 	to.login = s.loginFor(name, kind, base)
+	to.address = strings.TrimRight(address, "/")
 	return to, 0, nil
 }
 

@@ -24,7 +24,7 @@ file=internal/service/service.go
 sed -n 's/.*mux\.HandleFunc("\([A-Z]* [^"]*\)".*/\1/p' "$file" | sed "s|\$|\t$file|"
 
 file=internal/signer/signer.go
-sed -n 's/^func (s \*Signer) \(List\|SignWithFlags\|Add\|Remove\|RemoveAll\|Lock\|Unlock\|Extension\)(.*/\1/p' "$file" | sed "s|\$|\t$file|"
+sed -n 's/^func ([a-z]* [*a-zA-Z]*) \(List\|SignWithFlags\|Add\|Remove\|RemoveAll\|Lock\|Unlock\|Extension\)(.*/\1/p' "$file" | sed "s|\$|\t$file|"
 
 file=internal/api/api.go
 sed -n 's/^func (s \*Server) \(ServeHTTP\|route\)(.*/\1/p' "$file" | sed "s|\$|\t$file|"
