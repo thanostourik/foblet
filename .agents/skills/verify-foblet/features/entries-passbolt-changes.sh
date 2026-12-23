@@ -51,13 +51,13 @@ pb-connect "$E" | grep -q 'it has 10 entries for this account'
 printf 'user = "dev"\n\n[ssh]\nkeys = ["%s", "%s"]\n' "$p-v4-description" "$p-v5-description" | box root sh -c 'cat > /etc/foblet/foblet.toml'
 box root foblet apply > /dev/null
 
-step "Nothing changed" "Three refreshes in which nothing changed take the service under 100 ms of CPU each, where decrypting the ten items with their RSA key takes several times that."
+step "Nothing changed" "Three refreshes in which nothing changed take the service under 40 ms of CPU each, where decrypting the ten items with their RSA key takes several times that."
 next_refresh
 before=$(cpu_ms)
 for _ in 1 2 3; do next_refresh; done
 used=$((($(cpu_ms) - before) / 3))
 echo "$used ms of CPU per refresh of 10 unchanged items, RSA-3072" | tee "$EVIDENCE/cpu.txt"
-test "$used" -lt 100
+test "$used" -lt 40
 
 step "Edit one field each" "One field of each item is edited, a different one per item; each new value is listed or used after the next refresh, for v4 and v5."
 for v in v4 v5; do
