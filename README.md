@@ -553,7 +553,9 @@ and treats what it prints like the items of any other source: the same lookup, `
 
 - foblet runs `<program> list` as the foblet user, in `/`, with only `PATH` in its environment
   and the saved secret on standard input. It runs inside the service's sandbox: the files are
-  read-only except a private `/tmp`, and `/home` is hidden. It must finish within 30 seconds.
+  read-only except a private `/tmp`, `/home` is hidden, and it can't make a sandbox of its own, so
+  a program started through `bwrap`, Flatpak or a container fails. Interpreters and programs that
+  compile while they run, such as Python, Node and Java, work. It must finish within 30 seconds.
   When it ends, foblet stops whatever it left running in its process group, so a helper that
   should keep running must start a session of its own (`setsid`).
 - It prints the entries on standard output, as JSON, at most 16 MB:

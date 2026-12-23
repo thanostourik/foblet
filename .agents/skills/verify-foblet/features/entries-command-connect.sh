@@ -1,5 +1,5 @@
 # Connect foblet to a password manager it does not include with foblet connect command: a program only root can change is run as the foblet user and its entries are used; any other program, or a failing one, saves nothing.
-# touches: internal/cli/connect.go internal/source/command/command.go internal/source/source.go
+# touches: internal/cli/connect.go internal/cli/install.go internal/source/command/command.go internal/source/source.go
 # covers: foblet connect command, foblet list, foblet status
 # expects: connect command connects foblet to a password manager it does not include, through a program that prints the entries (internal/cli/connect.go: connectCommand) -> Connect
 # expects: only a program that root alone can change is accepted: root owns it and every folder above it, and nobody else may write to them (internal/source/command/command.go: CheckProgram, internal/source/command/command.go: onlyRootChanges) -> Refuse programs others can change
@@ -8,6 +8,7 @@
 # expects: the optional secret is saved in the store and given to the program on standard input at each run (internal/source/command/command.go: Fetch) -> Connect, Calling convention
 # expects: foblet runs the program once to check it, and saves nothing when it fails (internal/cli/connect.go: connectSource) -> Failing program saves nothing, Connect
 # expects: after saving, connect fails when the service's own fetch with the new source fails, such as a program that needs to write outside the service's sandbox (internal/cli/connect.go: connectSource) -> Service cannot use it
+# expects: a program that makes a sandbox of its own works outside the service and is refused one inside it (internal/cli/install.go: unit, internal/cli/connect.go: connectSource) -> Service gives no sandbox of its own
 # expects: a connect interrupted with Ctrl-C, or whose terminal hangs up, stops the program it started and saves nothing, also when the signal comes after the program exited (internal/cli/connect.go: connectSource) -> Failing program saves nothing
 # expects: foblet runs the program with the argument list, as the foblet user with its groups, in /, with only PATH in its environment, also when connect runs it as root (internal/source/command/command.go: Fetch, internal/source/command/command.go: serviceUser) -> Calling convention
 # expects: a field foblet does not know fails the whole run (internal/source/command/command.go: Fetch) -> Failing program saves nothing
@@ -41,6 +42,7 @@ source-program install "$name"
 source-program items "$name" "{\"items\":[{\"name\":\"$h-key\",\"note\":\"a note\"},{\"name\":\"$h-login\",\"uris\":[\"https://$h.example.com\"],\"username\":\"u\",\"secret\":\"s\"}]}"
 box root sh -c "
   cp $program /tmp/$name && chmod 755 /tmp/$name
+  umask 022
   mkdir -p /opt/verify-dev && cp $program /opt/verify-dev/$name && chown dev /opt/verify-dev/$name
   mkdir -p /opt/verify-group && chmod 775 /opt/verify-group && cp $program /opt/verify-group/$name
   cp $program /usr/local/lib/foblet/sources/$name-plain && chmod 644 /usr/local/lib/foblet/sources/$name-plain
@@ -146,3 +148,12 @@ SCRIPT
 expect_fail "the service cannot use it, though: the source program $program-cache failed: verify cache is read-only" connect "$program-cache" --replace
 grep -q -x -F "Connected to the source program at $program-cache: it has 0 entries for this account." "$EVIDENCE/out.txt"
 box root cat /var/lib/foblet/source.json | jq -e --arg program "$program-cache" '.program == $program' > /dev/null
+
+step "Service gives no sandbox of its own" "A program that starts itself in a user namespace, as bwrap does, works when connect runs it, and connect then fails saying the service cannot use it, with the program's own error."
+box root sh -c "cat > $program-namespace && chmod 755 $program-namespace" << SCRIPT
+#!/bin/sh
+cat > /dev/null
+exec unshare --user echo '{"items":[]}'
+SCRIPT
+expect_fail "the service cannot use it, though: the source program $program-namespace failed: unshare: unshare failed: Operation not permitted" connect "$program-namespace" --replace
+grep -q -x -F "Connected to the source program at $program-namespace: it has 0 entries for this account." "$EVIDENCE/out.txt"
