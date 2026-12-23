@@ -272,7 +272,7 @@ func accountID(email string) (string, error) {
 	return strings.TrimSpace(string(id)), nil
 }
 
-// update leaves the ciphertext of what it does not change as it was, which helper.UpdateResource encrypts anew.
+// not helper.UpdateResource: it encrypts again what the edit leaves alone, so a recipe could not tell which field was seen
 func update(ctx context.Context, client *api.Client, id string, it item) error {
 	old, err := client.GetResource(ctx, id)
 	if err != nil {

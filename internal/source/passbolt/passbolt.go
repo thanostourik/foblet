@@ -48,6 +48,7 @@ func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 }
 
 func (f *Fetcher) fetch(ctx context.Context) ([]entry.Item, int, error) {
+	sharedKeysCurrent := false
 	if f.client == nil || !f.client.CheckSession(ctx) {
 		client, err := api.NewClient(&http.Client{Timeout: 30 * time.Second}, "foblet", f.connection.URL, f.connection.Key, f.connection.Passphrase)
 		if err != nil {
@@ -62,16 +63,13 @@ func (f *Fetcher) fetch(ctx context.Context) ([]entry.Item, int, error) {
 			return nil, 0, err
 		}
 		f.client, f.kept = client, nil
+		sharedKeysCurrent = true
 	}
 	resources, err := f.client.GetResources(ctx, &api.GetResourcesOptions{ContainSecret: true})
 	if err != nil {
-		err = fmt.Errorf("fetching from Passbolt at %s failed: %w", f.connection.URL, err)
-		if answered(err, http.StatusUnauthorized, http.StatusForbidden) {
-			err = refusedError{err}
-		}
-		return nil, 0, err
+		return nil, 0, f.failed(err)
 	}
-	unreadable, refreshedKeys := 0, false
+	unreadable := 0
 	items := make([]entry.Item, 0, len(resources))
 	kept := make(map[[sha256.Size]byte]entry.Item, len(resources))
 	for _, resource := range resources {
@@ -87,15 +85,15 @@ func (f *Fetcher) fetch(ctx context.Context) ([]entry.Item, int, error) {
 		if !ok {
 			resourceType, err := f.client.GetResourceTypeCached(ctx, resource.ResourceTypeID)
 			if err != nil {
-				return nil, 0, fmt.Errorf("fetching from Passbolt at %s failed: %w", f.connection.URL, err)
+				return nil, 0, f.failed(err)
 			}
 			// the client would otherwise use the shared keys of its login until its session ends
-			if resource.MetadataKeyType == api.MetadataKeyTypeSharedKey && !refreshedKeys {
+			if resource.MetadataKeyType == api.MetadataKeyTypeSharedKey && !sharedKeysCurrent {
 				f.client.ClearMetadataKeysCache()
 				if _, err := f.client.GetMetadataKeysCached(ctx); err != nil {
-					return nil, 0, fmt.Errorf("fetching from Passbolt at %s failed: %w", f.connection.URL, err)
+					return nil, 0, f.failed(err)
 				}
-				refreshedKeys = true
+				sharedKeysCurrent = true
 			}
 			if item, err = read(f.client, resource, *resourceType); err != nil {
 				log.Printf("passbolt: item %s is left out, it cannot be read: %v", resource.ID, err)
@@ -108,6 +106,14 @@ func (f *Fetcher) fetch(ctx context.Context) ([]entry.Item, int, error) {
 	}
 	f.kept = kept
 	return items, unreadable, nil
+}
+
+func (f *Fetcher) failed(err error) error {
+	err = fmt.Errorf("fetching from Passbolt at %s failed: %w", f.connection.URL, err)
+	if answered(err, http.StatusUnauthorized, http.StatusForbidden) {
+		return refusedError{err}
+	}
+	return err
 }
 
 func read(client *api.Client, resource api.Resource, resourceType api.ResourceType) (entry.Item, error) {

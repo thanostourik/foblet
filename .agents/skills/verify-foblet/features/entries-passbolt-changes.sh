@@ -19,7 +19,7 @@ cleanup() {
   for v in v4 v5; do for f in username password; do stub forget "$p-$v-$f.example.com" || true; done; done
 }
 refreshed() { box root curl -sS -f --unix-socket /run/foblet/control.sock http://foblet/status | jq -r .Source.Refreshed; }
-newer_than() { [[ "$(refreshed)" != "$1" ]]; }
+newer_than() { local now; now=$(refreshed) && [[ -n "$now" && "$now" != "$1" ]]; }
 next_refresh() { local last; last=$(refreshed); wait_for 30 newer_than "$last"; }
 cpu_ms() { box root systemctl show foblet -p CPUUsageNSec --value | awk '{ printf "%d", $1 / 1000000 }'; }
 listed() { box dev foblet list > "$EVIDENCE/list.txt"; grep -qxF "$1" "$EVIDENCE/list.txt"; }

@@ -16,7 +16,7 @@ cleanup() {
   if [[ -s "$EVIDENCE/metadata-key.id" ]]; then passbolt drop-metadata-key "$(cat "$EVIDENCE/metadata-key.id")"; rm "$EVIDENCE/metadata-key.id"; fi
 }
 refreshed() { box root curl -sS -f --unix-socket /run/foblet/control.sock http://foblet/status | jq -r .Source.Refreshed; }
-newer_than() { [[ "$(refreshed)" != "$1" ]]; }
+newer_than() { local now; now=$(refreshed) && [[ -n "$now" && "$now" != "$1" ]]; }
 next_refresh() { local last; last=$(refreshed); wait_for 30 newer_than "$last"; }
 save_list() { box dev foblet list > "$EVIDENCE/$1.txt"; }
 
@@ -53,6 +53,9 @@ next_refresh
 next_refresh
 box dev foblet status > "$EVIDENCE/status-no-key.txt" || true
 grep -q 'could not be read and are left out: 1' "$EVIDENCE/status-no-key.txt"
+save_list list-no-key
+grep -q "passbolt  $p-v4  https" "$EVIDENCE/list-no-key.txt"
+if grep -q "$p-v5" "$EVIDENCE/list-no-key.txt"; then echo "the unreadable item is still listed"; exit 1; fi
 
 step "Receive the shared key" "The item did not change, but once the reader has the new shared key it is listed after the next refresh, with no restart."
 passbolt grant-metadata-key "$reader" "$(cat "$EVIDENCE/metadata-key.id")"
@@ -67,10 +70,11 @@ step "Keys cannot be fetched" "The v5 item changes while Passbolt fails to give 
 passbolt grant-metadata-key "$owner" "$(cat "$EVIDENCE/metadata-key.id")"
 stub break "$relay" /metadata/keys.json
 passbolt use-metadata-key "$owner" "$(cat "$EVIDENCE/v5.id")" "$(cat "$EVIDENCE/metadata-key.id")"
-fetch_failed() { box dev foblet status > "$EVIDENCE/status-keys-fail.txt" || true; grep -q 'PROBLEM: the last fetch failed: fetching from Passbolt' "$EVIDENCE/status-keys-fail.txt"; }
-wait_for 30 fetch_failed
-save_list list-keys-fail
-test "$(grep -c '^passbolt ' "$EVIDENCE/list-keys-fail.txt")" -eq 2
+failed_and_kept() {
+  box dev sh -c 'foblet status; foblet list; foblet status' > "$EVIDENCE/keys-fail.txt" || true
+  [[ "$(grep -c 'PROBLEM: the last fetch failed: fetching from Passbolt' "$EVIDENCE/keys-fail.txt")" == 2 && "$(grep -c '^passbolt  verify' "$EVIDENCE/keys-fail.txt")" == 2 ]]
+}
+wait_for 30 failed_and_kept
 stub break "$relay"
 fetch_works() { box dev foblet status > "$EVIDENCE/status-keys-back.txt"; }
 wait_for 30 fetch_works

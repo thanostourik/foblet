@@ -190,8 +190,7 @@ func remoteIP(r *http.Request) string {
 	return ip
 }
 
-// passbolt passes a request on to the run's Passbolt, except for the path the host's file in brokenDir names, if any.
-func passbolt(w http.ResponseWriter, r *http.Request) {
+func passOnToPassbolt(w http.ResponseWriter, r *http.Request) {
 	broken, _ := os.ReadFile(filepath.Join(brokenDir, hostOf(r)))
 	if r.URL.Path == strings.TrimSpace(string(broken)) {
 		http.Error(w, "broken by the recipe", http.StatusInternalServerError)
@@ -204,7 +203,7 @@ func passbolt(w http.ResponseWriter, r *http.Request) {
 
 func (s *stub) serve(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(hostOf(r), "passbolt-") {
-		passbolt(w, r)
+		passOnToPassbolt(w, r)
 		return
 	}
 	host := hostOf(r)
