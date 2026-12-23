@@ -12,26 +12,33 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func UnixUID(conn net.Conn) (int, error) {
+type Caller struct {
+	UID, PID int
+	Program  string
+}
+
+func UnixCaller(conn net.Conn) (Caller, error) {
 	unixConn, ok := conn.(*net.UnixConn)
 	if !ok {
-		return 0, errors.New("not a Unix socket connection")
+		return Caller{}, errors.New("not a Unix socket connection")
 	}
 	raw, err := unixConn.SyscallConn()
 	if err != nil {
-		return 0, err
+		return Caller{}, err
 	}
 	var cred *unix.Ucred
 	var credErr error
 	if err := raw.Control(func(fd uintptr) {
 		cred, credErr = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED)
 	}); err != nil {
-		return 0, err
+		return Caller{}, err
 	}
 	if credErr != nil {
-		return 0, credErr
+		return Caller{}, credErr
 	}
-	return int(cred.Uid), nil
+	// the name cannot be read when the program has ended, or /proc is mounted with hidepid
+	program, _ := os.ReadFile("/proc/" + strconv.Itoa(int(cred.Pid)) + "/comm")
+	return Caller{UID: int(cred.Uid), PID: int(cred.Pid), Program: strings.TrimSuffix(string(program), "\n")}, nil
 }
 
 func LoopbackUID(conn net.Conn) (int, error) {

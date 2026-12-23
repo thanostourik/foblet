@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/thanostourik/foblet/internal/activity"
 	"github.com/thanostourik/foblet/internal/entry"
 	"github.com/thanostourik/foblet/internal/forward"
 	"github.com/thanostourik/foblet/internal/module"
@@ -52,12 +53,13 @@ type madeKey struct {
 }
 
 type route struct {
-	target *url.URL
-	front  *module.Module
-	login  forward.Login
+	target  *url.URL
+	front   *module.Module
+	login   forward.Login
+	address string
 }
 
-type uidKey struct{}
+type callerKey struct{}
 
 func New(lookup entry.Lookup, settings func() Settings) *Server {
 	return &Server{lookup: lookup, settings: settings, made: map[madeKey]forward.Login{},
@@ -70,18 +72,19 @@ func (s *Server) HTTPServer() *http.Server {
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
-			uid, err := peer.UnixUID(conn)
+			caller, err := peer.UnixCaller(conn)
 			if err != nil {
-				uid = -1
+				caller.UID = -1
 			}
-			return context.WithValue(ctx, uidKey{}, uid)
+			return context.WithValue(ctx, callerKey{}, caller)
 		},
 	}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := s.settings()
-	if uid, _ := r.Context().Value(uidKey{}).(int); uid != now.UID {
+	caller, _ := r.Context().Value(callerKey{}).(peer.Caller)
+	if caller.UID != now.UID {
 		w.Header().Set("Connection", "close")
 		fail(w, http.StatusForbidden, fmt.Errorf("only the user %q may use foblet's logins", now.User))
 		return
@@ -91,7 +94,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, status, err)
 		return
 	}
-	forward.Forward(w, r, to.target, func(out *http.Request) (*http.Response, error) { return s.exchange(out, to) })
+	forward.Forward(w, r, to.target, func(out *http.Request) (*http.Response, error) {
+		attributes := []any{"program", caller.Program, "pid", caller.PID}
+		if to.login != nil {
+			attributes = append(attributes, "login", activity.EntryKey(to.address))
+		}
+		if to.front != nil {
+			attributes = append(attributes, "front", activity.EntryKey(to.front.Front.Login))
+		}
+		return activity.Exchange(out, s.send, func(send forward.Send) (*http.Response, error) {
+			return s.exchange(out, to, send)
+		}, attributes...)
+	})
 }
 
 func fail(w http.ResponseWriter, status int, err error) {
@@ -152,6 +166,7 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 		return route{}, http.StatusBadGateway, err
 	}
 	to.login = s.loginFor(name, kind, base)
+	to.address = address
 	return to, 0, nil
 }
 
@@ -169,24 +184,24 @@ func (s *Server) loginFor(name string, kind forward.Kind, base *url.URL) forward
 	return s.made[key]
 }
 
-func (s *Server) exchange(out *http.Request, to route) (*http.Response, error) {
+func (s *Server) exchange(out *http.Request, to route, send forward.Send) (*http.Response, error) {
 	if to.front == nil {
-		return forward.Exchange(out, to.login, s.send)
+		return forward.Exchange(out, to.login, send)
 	}
 	front, _, err := s.lookup(out.Context(), to.front.Front.Login)
 	if err != nil {
 		return nil, fmt.Errorf("the front login of the module %q: %w", to.front.Name, err)
 	}
 	frontSecrets := []string{front.Secret, forward.BasicValue(front.Username, front.Secret)}
-	send := func(r *http.Request) (*http.Response, error) {
+	sendWithFront := func(r *http.Request) (*http.Response, error) {
 		withFront := r.Clone(r.Context())
 		withFront.SetBasicAuth(front.Username, front.Secret)
-		response, err := s.send(withFront)
+		response, err := send(withFront)
 		// a login may keep this error after the front login's entry has changed
 		if err != nil {
 			return nil, forward.HideInError(err, frontSecrets...)
 		}
 		return response, nil
 	}
-	return forward.Exchange(out, to.login, send, frontSecrets...)
+	return forward.Exchange(out, to.login, sendWithFront, frontSecrets...)
 }

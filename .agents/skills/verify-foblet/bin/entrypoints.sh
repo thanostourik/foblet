@@ -28,7 +28,7 @@ file=internal/service/service.go
 sed -n 's/.*mux\.HandleFunc("\([A-Z]*\) \([^"]*\)".*/control \1 \2/p' "$file" | sed "s|\$|\t$file|"
 
 file=internal/signer/signer.go
-sed -n 's/^func (s \*Signer) \(List\|SignWithFlags\|Add\|Remove\|RemoveAll\|Lock\|Unlock\|Extension\)(.*/ssh-agent \1/p' "$file" | sed "s|\$|\t$file|"
+sed -n 's/^func ([a-z]* [*a-zA-Z]*) \(List\|SignWithFlags\|Add\|Remove\|RemoveAll\|Lock\|Unlock\|Extension\)(.*/ssh-agent \1/p' "$file" | sed "s|\$|\t$file|"
 
 file=internal/api/api.go
 grep -q '^func (s \*Server) ServeHTTP' "$file" && printf 'api.sock request\t%s\n' "$file"

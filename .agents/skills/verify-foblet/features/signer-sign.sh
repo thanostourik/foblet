@@ -1,17 +1,18 @@
 # Use foblet's signer for ssh, git push, signed commits and any program that wants an SSH agent, and see how it signs.
 # touches: internal/signer/signer.go
 # covers: ssh-agent SignWithFlags
+# shares: stub-ssh-keys: the stub's authorized_keys file
 # expects: the README's Using it section: the programs sign through foblet without a passphrase (internal/signer/signer.go: SignWithFlags, internal/cli/apply.go: apply) -> Ssh through foblet, Signed commit, Another agent program
-# expects: ssh and git push sign through foblet with no passphrase, though the key has one (internal/signer/signer.go: SignWithFlags, internal/cli/apply.go: apply) -> Ssh through foblet
+# expects: ssh and git push sign through foblet with no passphrase, though the key has one (internal/signer/signer.go: sign, internal/cli/apply.go: apply) -> Ssh through foblet
 # expects: git commit -S signs through foblet, with sign_commits every commit is signed, and the user's own user.signingkey wins (internal/cli/apply.go: writeGitConfig, internal/cli/apply.go: writeSigningKey) -> Signed commit, Own signing key wins, Sign every commit
 # expects: another program signs through the agent when started with SSH_AUTH_SOCK=/run/foblet/ssh.sock (internal/signer/signer.go: SignWithFlags, internal/service/service.go: serveSigner) -> Another agent program
 # expects: Sign signs with no flags, like a request for the key's own algorithm (internal/signer/signer.go: Sign) -> Sign default
-# expects: a request for an RSA key with no flags is signed with ssh-rsa (internal/signer/signer.go: SignWithFlags) -> Sign RSA flags
-# expects: the rsa-sha2-256 flag signs an RSA key with rsa-sha2-256 (internal/signer/signer.go: SignWithFlags) -> Sign RSA flags
-# expects: the rsa-sha2-512 flag signs an RSA key with rsa-sha2-512 (internal/signer/signer.go: SignWithFlags) -> Sign RSA flags
-# expects: with both RSA flags the rsa-sha2-512 flag wins (internal/signer/signer.go: SignWithFlags) -> Sign RSA flags
-# expects: a key whose entry cannot be loaded is skipped and the next matching key signs (internal/signer/signer.go: SignWithFlags) -> Sign default, Sign RSA flags
-# expects: a request for a key foblet does not hold fails (internal/signer/signer.go: SignWithFlags) -> Sign unknown key
+# expects: a request for an RSA key with no flags is signed with ssh-rsa (internal/signer/signer.go: sign) -> Sign RSA flags
+# expects: the rsa-sha2-256 flag signs an RSA key with rsa-sha2-256 (internal/signer/signer.go: sign) -> Sign RSA flags
+# expects: the rsa-sha2-512 flag signs an RSA key with rsa-sha2-512 (internal/signer/signer.go: sign) -> Sign RSA flags
+# expects: with both RSA flags the rsa-sha2-512 flag wins (internal/signer/signer.go: sign) -> Sign RSA flags
+# expects: a key whose entry cannot be loaded is skipped and the next matching key signs (internal/signer/signer.go: sign) -> Sign default, Sign RSA flags
+# expects: a request for a key foblet does not hold fails (internal/signer/signer.go: sign) -> Sign unknown key
 
 ed=verify-signer-sign-ed broken=verify-signer-sign-broken rsa=verify-signer-sign-rsa
 host=verify-signer-sign.example.com repo=verify-signer-sign-repo
