@@ -36,7 +36,7 @@ func UnixCaller(conn net.Conn) (Caller, error) {
 	if credErr != nil {
 		return Caller{}, credErr
 	}
-	// a program that has ended has no name left to read
+	// the name cannot be read when the program has ended, or /proc is mounted with hidepid
 	program, _ := os.ReadFile("/proc/" + strconv.Itoa(int(cred.Pid)) + "/comm")
 	return Caller{UID: int(cred.Uid), PID: int(cred.Pid), Program: strings.TrimSuffix(string(program), "\n")}, nil
 }

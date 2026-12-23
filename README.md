@@ -646,13 +646,15 @@ Dec 23 10:16:12 laptop foblet[812]: INFO used program=ssh-keygen pid=4144 key=ss
   the user name on the server, and the fingerprint of the server's host key when `ssh` includes it, a
   `git commit or tag`, a `file` signed with `ssh-keygen -Y sign`, or `unknown`.
 - **`program` is information, not proof.** It is the name the program gives itself, read when it
-  connects, and a program can choose any name. It is empty when the program had already ended.
+  connects, and a program can choose any name. It is empty when the program had already ended, or when
+  `/proc` is mounted with `hidepid`.
   `pid` comes from Linux. A git request through a local address shows only the address: Linux tells
   foblet which user made it, not which program.
 - **Never logged:** what follows the `?` in an address, headers, bodies, and any username or secret of
   an entry. A path is logged. A run of 20 or more letters and digits in it, with at least one digit,
   is cut to its first 7 characters, since it may be a token. A secret in a path that looks different,
-  such as one with a `-` in it, is logged as it is.
+  such as one with a `-` in it, is logged as it is. A value longer than 1,000 characters loses its
+  middle part.
 - **Who can read it:** root, and members of the groups that may read the system's journal (`adm`,
   `systemd-journal` or `wheel`, depending on the distribution). Your programs can read it if you can,
   but cannot change it. Use `-u foblet`: only the service and systemd can write lines that it shows.

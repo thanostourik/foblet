@@ -2,16 +2,16 @@
 # touches: internal/activity/activity.go internal/signer/purpose.go internal/signer/signer.go internal/api/api.go internal/address/address.go internal/peer/peer.go
 # shares: stub-ssh-keys: the stub's authorized_keys file
 # expects: a request through the service socket is logged with the program, its pid, the login's entry, the method, the url and the status (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP, internal/peer/peer.go: UnixCaller) -> Log a request
-# expects: a query, a header, a body and the entry's username and secret are never logged (internal/activity/activity.go: shortenTokens) -> Log a request
+# expects: a query, a header, a body and the entry's username and secret are never logged (internal/activity/activity.go: withoutSecrets) -> Log a request
 # expects: a request that got no answer is logged as failed (internal/activity/activity.go: Exchange) -> Log a failed request
 # expects: a request that foblet refuses, before or after it is routed, is not logged as a use (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP) -> Log a failed request
 # expects: a request through a front login names the front login's entry, next to the service login's or alone (internal/api/api.go: ServeHTTP) -> Log a front login
 # expects: a host and a login are logged in small letters, however the caller writes them (internal/activity/activity.go: Exchange, internal/activity/activity.go: EntryKey) -> Write a host in capitals
-# expects: a long run of letters and digits in a path is cut to its first 7 characters, and other names and escapes stay (internal/activity/activity.go: shortenTokens) -> Shorten tokens
-# expects: an entry's address is logged without its query and with a token in it cut (internal/activity/activity.go: EntryKey) -> Shorten tokens, Log a front login
+# expects: a long run of letters and digits in a path is cut to its first 7 characters, and other names and escapes stay (internal/activity/activity.go: withoutSecrets) -> Shorten tokens
+# expects: an entry's address is logged without a login or a query in it, and with a token in its path cut but not in its host (internal/activity/activity.go: EntryKey) -> Shorten tokens, Log a front login
 # expects: a server with a host certificate is logged with the fingerprint of its host key (internal/signer/purpose.go: purpose) -> Log a server with a certificate
 # expects: a line break in a program's name, a path or a signature's namespace cannot start a log line (internal/activity/activity.go: Used) -> Refuse forged lines
-# expects: a long value is cut, so that the journal does not split its line (internal/activity/activity.go: Used) -> Refuse forged lines
+# expects: the middle of a long value is cut, so that the journal does not split its line (internal/activity/activity.go: Used) -> Refuse forged lines
 # expects: a git request through a local address is logged with the address and no program (internal/address/address.go: New) -> Log git over an address
 # expects: a signature of an ssh login is logged with the key, the user name and the server's host key (internal/signer/purpose.go: purpose, internal/signer/signer.go: SignWithFlags) -> Log signatures
 # expects: a signature of a git commit, of a file and of anything else are told apart (internal/signer/purpose.go: purpose) -> Log signatures
@@ -21,14 +21,15 @@
 p=verify-activity
 host=$p.example.com front=front-$p.example.com down=$p-down.example.com
 git=git-$p.example.com jira=jira-$p.example.com
-gate="https://$front/Gate/T0k3nT0k3nT0k3nT0k3nT0k3n?q=gate-query"
+long=0123456789abcdef0123456789abcdef-activity.example.com
+gate="https://gate-user:gate-pass@$front/Gate/T0k3nT0k3nT0k3nT0k3nT0k3n?q=gate-query"
 secret=$p-secret-1 user=$p-user
 key=$p-key repo=$p-repo
 sock=/run/foblet/ssh.sock
 gitssh="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/home/dev/known -o LogLevel=ERROR"
 
 cleanup() {
-  for h in $host $front $down $git $jira; do stub forget "$h" || true; done
+  for h in $host $long $front $down $git $jira; do stub forget "$h" || true; done
   stub sh "grep -v $key /home/git/.ssh/authorized_keys > /tmp/$p-ak; cat /tmp/$p-ak > /home/git/.ssh/authorized_keys; rm -rf /tmp/$p-ak /home/git/$repo.git" > /dev/null 2>&1 || true
   box rm || true
 }
@@ -45,6 +46,7 @@ step "Start box" "A box with a login, an unreachable login, a front login, a Jir
 box up > /dev/null
 printf '%s\n' "$secret" | box root foblet set "https://$host" --username "$user" --secret-file - > /dev/null
 printf '%s\n' "$secret" | box root foblet set "https://$host/hook/T0k3nT0k3nT0k3nT0k3nT0k3n" --secret-file - > /dev/null
+printf '%s\n' "$secret" | box root foblet set "https://$long" --secret-file - > /dev/null
 printf '%s\n' "$secret" | box root foblet set "https://$down:8443" --secret-file - > /dev/null
 printf '%s\n' "$secret" | box root foblet set "$gate" --username "$user" --secret-file - > /dev/null
 printf '[front]\nhosts = ["%s"]\nlogin = "%s"\ntype = "basic"\n' "$front" "$gate" | box put /dev/stdin /root/front.toml
@@ -95,6 +97,12 @@ logged "program=curl .* login=https://$host/hook/t0k3nt0\.\.\. method=GET url=ht
 api "${bearer[@]}" "http://$host/projects/team%2Fcustomerportalservice/AbstractControllerFactory/customer-portal-v2-backend/0e5e3f7c-1a2b-4c3d-8e9f-001122334455" > /dev/null
 logged "program=curl .* url=https://$host/projects/team%2Fcustomerportalservice/AbstractControllerFactory/customer-portal-v2-backend/0e5e3f7c-1a2b-4c3d-8e9f-001122334455 status=200"
 
+api -H 'Foblet-Login: bearer' -H "Foblet-Address: https://$long" "http://$long/x" > /dev/null
+logged "program=curl .* login=https://$long method=GET url=https://$long/x status=200"
+for text in gate-user gate-pass gate-query; do
+  if journal | grep -q -F -- "$text"; then echo "the journal holds $text"; exit 1; fi
+done
+
 step "Refuse forged lines" "A program name, a path and a signature namespace with a line break, and a path of 60 KB, each stay one line that starts as foblet wrote it."
 box dev perl - "$host" << 'PERL'
 use strict; use warnings; use Socket;
@@ -109,8 +117,8 @@ logged "program=curl .* url=https://$host/%0AINFO%20used%20forged status=200"
 box dev sh -c "echo data > /home/dev/data.txt; SSH_AUTH_SOCK=$sock ssh-keygen -q -Y sign -n 'x
 INFO used forged' -f /home/dev/keys/key.pub /home/dev/data.txt" 2> /dev/null
 logged "program=ssh-keygen pid=[0-9]+ key=$key for=file namespace=\"x\\\\nINFO used forged\""
-api "${bearer[@]}" "http://$host/long$(printf -- '-/INFO-used%.0s' $(seq 5000))" > /dev/null
-logged "program=curl .* url=https://$host/long[^ ]{900,1000}\.\.\. status=[0-9]+"
+api "${bearer[@]}" "http://$host/long$(printf -- '-/INFO-used%.0s' $(seq 5000))/the-end" > /dev/null
+logged "program=curl .* url=https://$host/long[^ ]{400,500}\.\.\.[^ ]{400,500}/the-end status=[0-9]+"
 journal > "$EVIDENCE/forged.txt"
 if grep -v -E '^(INFO used (program|address)=|(Starting|Started) foblet)' "$EVIDENCE/forged.txt" | cut -c 1-200 | grep .; then echo "a line that foblet did not start"; exit 1; fi
 
@@ -132,7 +140,7 @@ box dev sh -c "echo data > /home/dev/data2.txt; SSH_AUTH_SOCK=$sock ssh-keygen -
 logged "program=ssh-keygen pid=[0-9]+ key=$key for=file namespace=file"
 before=$(uses)
 agent-raw dev sign "$(box dev cut -d' ' -f2 /home/dev/keys/extra.pub)" 0 | grep -q -x 'reply 5'
-agent-raw dev sign "$(box dev cut -d' ' -f2 /home/dev/keys/key.pub)" 0 > /dev/null
+agent-raw dev sign "$(box dev cut -d' ' -f2 /home/dev/keys/key.pub)" 0 "$(printf 'SSHSIG\0\0\0\003git' | base64)" > /dev/null
 logged "program=perl pid=[0-9]+ key=$key for=unknown"
 test "$(uses)" = $((before + 1))
 

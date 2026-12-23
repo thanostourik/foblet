@@ -144,7 +144,7 @@ func (c connection) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.Si
 	if err != nil {
 		return nil, err
 	}
-	activity.Used(append([]any{"program", c.caller.Program, "pid", c.caller.PID, "key", name}, purpose(data)...)...)
+	activity.Used(append([]any{"program", c.caller.Program, "pid", c.caller.PID, "key", activity.EntryKey(name)}, purpose(data)...)...)
 	return signature, nil
 }
 

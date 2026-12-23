@@ -15,7 +15,9 @@ func purpose(data []byte) []any {
 	if signed, ok := bytes.CutPrefix(data, fileSignature); ok {
 		var file struct {
 			Namespace string
-			Rest      []byte `ssh:"rest"`
+			Reserved  string
+			Hash      string
+			Digest    []byte
 		}
 		if ssh.Unmarshal(signed, &file) == nil {
 			if file.Namespace == "git" {
