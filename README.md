@@ -725,7 +725,8 @@ Dec 23 10:16:12 laptop foblet[812]: INFO used program=ssh-keygen pid=4144 key=ss
 
 - **A request** shows the entry of the login (`login`), of the front login (`front`), or both, and the
   status the service answered with. `status=failed` means foblet has no answer to pass on: the
-  request may still have reached the service. A request that foblet refuses itself is not logged.
+  request may still have reached the service. A request that foblet refuses itself is not logged, and
+  neither is one that gets no login, such as a download that GitHub redirects `gh` to.
   The line is written when the answer arrives, so a request that is still open when the service stops
   leaves none.
 - **A signature** shows the name of the key and what the signed data says it is for: an `ssh login` with

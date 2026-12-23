@@ -103,6 +103,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	forward.Forward(w, r, to.target, func(out *http.Request) (*http.Response, error) {
+		if to.login == nil && to.front == nil {
+			return s.exchange(out, to, s.send)
+		}
 		attributes := []any{"program", caller.Program, "pid", caller.PID}
 		if to.login != nil {
 			attributes = append(attributes, "login", activity.EntryKey(to.address))

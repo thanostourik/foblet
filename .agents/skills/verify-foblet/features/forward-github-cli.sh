@@ -1,5 +1,5 @@
 # Use the GitHub CLI (gh) through api.sock with a bearer module, so that gh works and never holds the token.
-# touches: internal/api/api.go internal/module/module.go
+# touches: internal/api/api.go internal/module/module.go internal/activity/activity.go
 # covers: api.sock request
 # expects: a module of type bearer adds its entry's secret as a Bearer token to a request that names no login (internal/api/api.go: exchange) -> List and view, Call the API
 # expects: gh signs in with a placeholder, and gh auth token prints the placeholder (internal/api/api.go: exchange) -> Sign gh in
@@ -11,6 +11,7 @@
 # expects: a redirect of a basic module opens no host (internal/api/api.go: exchange) -> Refuse the redirect of a basic module
 # expects: a host that was redirected to is refused again once the module is removed (internal/api/api.go: redirectedTo) -> Remove the module
 # expects: a token that the service sends back is blanked out of its headers and body (internal/api/api.go: exchange) -> Hide the token
+# expects: a request that got the token is logged with gh, the token's entry, the method, the url and the status, and one to a host that was redirected to is not logged (internal/api/api.go: ServeHTTP) -> Log the uses
 
 p=verify-github-cli
 token=github_pat_verify$(date +%s%N)
@@ -143,6 +144,17 @@ has echo "X-Stub-Login: Bearer $(printf '%s' "$token" | tr -c '' x)"
 from_box api.github.com | jq -e --arg login "Bearer $token" 'length > 10 and all(.[]; .headers.Authorization == [$login])' > /dev/null
 box dev grep -r . /home/dev > "$EVIDENCE/gh-files.txt"
 if grep -r -l -F -- "$token" "$EVIDENCE"; then echo "the token was printed or saved"; exit 1; fi
+
+step "Log the uses" "The journal has a line for a read, a redirect and an upload that got the token, none for the download and log hosts, and no token."
+box root journalctl -u foblet -o cat --no-pager > "$EVIDENCE/journal.txt"
+logged() { grep -q -x -E "INFO used program=gh pid=[0-9]+ front=https://api.github.com $1" "$EVIDENCE/journal.txt" || { echo "not logged: $1"; exit 1; }; }
+logged 'method=GET url=https://api.github.com/user status=200'
+logged 'method=POST url=https://api.github.com/graphql status=200'
+logged 'method=GET url=https://api.github.com/repos/octo/demo/releases/assets/7 status=302'
+logged 'method=POST url=https://uploads.github.com/repos/octo/demo/releases/9/assets status=201'
+for text in "$assets" "$logs" codeload.github.com verify-signature "$token"; do
+  if grep -F -- "$text" "$EVIDENCE/journal.txt"; then echo "the journal holds $text"; exit 1; fi
+done
 
 step "Remove the module" "Once the module is removed, the download host and GitHub itself are refused again."
 redirect
