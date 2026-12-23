@@ -8,7 +8,8 @@
 # expects: the optional secret is saved in the store and given to the program on standard input at each run (internal/source/command/command.go: Fetch) -> Connect, Calling convention
 # expects: foblet runs the program once to check it, and saves nothing when it fails (internal/cli/connect.go: connectSource) -> Failing program saves nothing, Connect
 # expects: after saving, connect fails when the service's own fetch with the new source fails, such as a program that needs to write outside the service's sandbox (internal/cli/connect.go: connectSource) -> Service cannot use it
-# expects: a program that makes a sandbox of its own works outside the service and is refused one inside it (internal/cli/install.go: unit, internal/cli/connect.go: connectSource) -> Service gives no sandbox of its own
+# expects: a program that makes a sandbox of its own works outside the service and is refused one inside it (internal/cli/install.go: RestrictNamespaces, internal/cli/connect.go: connectSource) -> Service gives no sandbox of its own
+# expects: a program that makes a system call ordinary services have no use for works outside the service, and inside it gets an ordinary error for the call and is not killed (internal/cli/install.go: SystemCallFilter, internal/cli/install.go: SystemCallErrorNumber) -> Service refuses unusual system calls
 # expects: a connect interrupted with Ctrl-C, or whose terminal hangs up, stops the program it started and saves nothing, also when the signal comes after the program exited (internal/cli/connect.go: connectSource) -> Failing program saves nothing
 # expects: foblet runs the program with the argument list, as the foblet user with its groups, in /, with only PATH in its environment, also when connect runs it as root (internal/source/command/command.go: Fetch, internal/source/command/command.go: serviceUser) -> Calling convention
 # expects: a field foblet does not know fails the whole run (internal/source/command/command.go: Fetch) -> Failing program saves nothing
@@ -157,3 +158,12 @@ exec unshare --user echo '{"items":[]}'
 SCRIPT
 expect_fail "the service cannot use it, though: the source program $program-namespace failed: unshare: unshare failed: Operation not permitted" connect "$program-namespace" --replace
 grep -q -x -F "Connected to the source program at $program-namespace: it has 0 entries for this account." "$EVIDENCE/out.txt"
+
+step "Service refuses unusual system calls" "A program that asks to be traced (ptrace, system call 101 on amd64), which only the service's list of system calls forbids, works when connect runs it, and in the service it is told the call is not permitted and says so itself."
+box root sh -c "cat > $program-ptrace && chmod 755 $program-ptrace" << 'SCRIPT'
+#!/usr/bin/perl
+syscall(101, 0, 0, 0, 0) == 0 or die "ptrace: $!\n";
+print '{"items":[]}';
+SCRIPT
+expect_fail "the service cannot use it, though: the source program $program-ptrace failed: ptrace: Operation not permitted" connect "$program-ptrace" --replace
+grep -q -x -F "Connected to the source program at $program-ptrace: it has 0 entries for this account." "$EVIDENCE/out.txt"

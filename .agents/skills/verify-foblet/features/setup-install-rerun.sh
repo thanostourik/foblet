@@ -12,7 +12,7 @@
 # expects: with no config yet, install asks for --user when none is given or the user is root (internal/cli/install.go: install) -> Refuse missing user
 # expects: with no config yet, install refuses a user that does not exist and writes no config (internal/cli/install.go: install) -> Refuse unknown user
 # expects: install restarts a running service when the unit changed (internal/cli/install.go: install, internal/cli/install.go: startService, internal/cli/install.go: writeFile) -> Restart on a changed unit
-# expects: an upgrade from a version whose unit left the service more rights restarts it with none of root's capabilities, a limited set of system calls and a host name of its own (internal/cli/install.go: unit, internal/cli/install.go: install) -> Take rights away on upgrade
+# expects: an upgrade from a version whose unit left the service more rights restarts it with none of root's capabilities and a host name of its own (internal/cli/install.go: CapabilityBoundingSet, internal/cli/install.go: ProtectHostname, internal/cli/install.go: install) -> Take rights away on upgrade
 # expects: install restarts a running service when the program changed (internal/cli/install.go: install, internal/cli/install.go: startService, internal/cli/install.go: writeFile) -> Restart on a changed program
 # expects: install starts a service that is not running (internal/cli/install.go: startService) -> Start a stopped service
 # expects: install leaves a running service alone when neither program nor unit changed, and puts the file modes back (internal/cli/install.go: startService, internal/cli/install.go: writeFile) -> Rerun changes nothing, Restore modes
@@ -69,7 +69,7 @@ test "$(box root systemctl is-active foblet.service)" = active
 test "$(pid)" -gt 0
 test "$(pid)" != "$before"
 
-step "Take rights away on upgrade" "With the unit of an earlier version, which lacks the newer limits, the service runs with root's capabilities still within reach; install then restarts it with none, with more system call filters and with its own host name."
+step "Take rights away on upgrade" "With the unit of an earlier version, which lacks the newer limits, the service runs with root's capabilities still within reach; install then restarts it with none and with its own host name."
 rights() { box root sh -c 'cat "/proc/$1/status" && readlink "/proc/$1/ns/uts" /proc/1/ns/uts' - "$(pid)" > "$EVIDENCE/$1"; }
 box root sed -i -E '/^(ProtectKernelLogs|ProtectClock|ProtectHostname|CapabilityBoundingSet|RestrictNamespaces|RestrictRealtime|RemoveIPC|SystemCall[A-Za-z]*)=/d' "$unit_path"
 box root systemctl daemon-reload
@@ -82,8 +82,6 @@ test ! -s "$EVIDENCE/upgrade.txt"
 rights rights-after.txt
 grep -q -E '^CapBnd:\s+0+$' "$EVIDENCE/rights-after.txt"
 test "$(tail -n 2 "$EVIDENCE/rights-after.txt" | sort -u | wc -l)" -eq 2
-filters() { awk '/^Seccomp_filters:/ { print $2 }' "$EVIDENCE/$1"; }
-test "$(filters rights-after.txt)" -gt "$(filters rights-before.txt)"
 
 step "Restart on a changed program" "Installing another release's program replaces the installed one and restarts the service with a new process."
 release publish v9.9.9
