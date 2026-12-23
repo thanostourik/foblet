@@ -131,9 +131,9 @@ git = true
     on its own line as `port = <number>`: other tools read these lines.
   - `login`: how the login is added.
     - `basic`: the entry's username and secret, as an HTTP Basic login.
-    - `bearer`: the entry's secret, as a Bearer token.
-  - `git`: must be `true`: local addresses are only for git. It makes git send every request for
-    `upstream` to the local address. Other programs reach a service through the service socket.
+    - `bearer`: the entry's secret, as a Bearer token. When one of the hosts redirects to a host that is
+    not in the list, such as a download server, the service socket also takes `GET` and `HEAD` requests
+    for that host for a minute, and sends them with no login.
 
 **Which entry an address uses.** The one whose address is `upstream`: in the example above,
 `https://gitlab.example.com`.
