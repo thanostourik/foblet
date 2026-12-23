@@ -7,6 +7,7 @@
 # expects: a GET to a host that a bearer module's host redirected to is sent with no login (internal/api/api.go: exchange, internal/api/api.go: redirectedTo) -> Read a run's log, Download a release
 # expects: a host is refused before a bearer module's host redirects to it (internal/api/api.go: route, internal/api/api.go: redirectedTo) -> Refuse other hosts
 # expects: only GET and HEAD go to a host that was redirected to (internal/api/api.go: redirectedTo) -> Refuse a write to a download host
+# expects: a host is refused again a minute after the redirect to it (internal/api/api.go: keepRedirect, internal/api/api.go: redirectedTo) -> Let a redirect end
 # expects: a redirect of a basic module opens no host (internal/api/api.go: exchange) -> Refuse the redirect of a basic module
 # expects: a host that was redirected to is refused again once the module is removed (internal/api/api.go: redirectedTo) -> Remove the module
 # expects: a token that the service sends back is blanked out of its headers and body (internal/api/api.go: exchange) -> Hide the token
@@ -19,14 +20,12 @@ basic=$p-basic.example.com
 
 cleanup() { stub forget "$basic" || true; box rm || true; }
 
-# ghrun <name> <gh arguments...>: gh as the configured user; what it prints goes to $EVIDENCE/<name>.txt
 ghrun() {
   local name=$1
   shift
   box dev gh "$@" > "$EVIDENCE/$name.txt" 2>&1 || { cat "$EVIDENCE/$name.txt"; return 1; }
 }
 has() { grep -q -F -- "$2" "$EVIDENCE/$1.txt" || { cat "$EVIDENCE/$1.txt"; echo "expected in $1: $2"; exit 1; }; }
-# refused <host> <curl arguments...>: foblet answers 400 because it has no login for the host
 refused() {
   local host=$1
   shift
@@ -34,7 +33,9 @@ refused() {
   has refused "foblet: no login to add for $host"
   test "$(tail -n 1 "$EVIDENCE/refused.txt")" = 400
 }
-# from_box <host>: the requests this box made to the host. Docker gives a removed box's address to a later one
+redirect() { test "$(curlbox http://api.github.com/repos/octo/demo/releases/assets/7)" = 302; }
+curlbox() { box dev curl -sS -o /dev/null -w '%{http_code}' --unix-socket /run/foblet/api.sock "$@"; }
+# since: Docker gives a removed box's address to a later one
 from_box() { stub requests "$1" | jq -c --arg ip "$ip" --arg since "$since" '[.[] | select(.from == $ip and .time > $since)]'; }
 
 step "Start box" "A fresh box has the token in an entry, saved with a space after it, and gh installed with no login."
@@ -120,10 +121,18 @@ box dev sh -c 'echo verify-upload-body > upload.txt'
 ghrun release-upload release upload v1.0.0 upload.txt -R octo/demo
 from_box uploads.github.com | jq -e --arg login "Bearer $token" '.[-1] | .headers.Authorization == [$login] and .body == "verify-upload-body\n"' > /dev/null
 
-step "Refuse a write to a download host" "A POST to a host that GitHub redirected to is refused, and nothing is sent there."
+step "Refuse a write to a download host" "Right after GitHub redirects to a host, GET and HEAD go to it, and a POST is refused and not sent."
+redirect
+test "$(curlbox "http://$assets/x?sig=verify-signature")" = 200
+test "$(curlbox -I "http://$assets/x?sig=verify-signature")" = 200
 before=$(from_box "$assets" | jq length)
 refused "$assets" -X POST -d x=1
 test "$(from_box "$assets" | jq length)" -eq "$before"
+
+step "Let a redirect end" "The host is refused again once the time to follow the redirect is over."
+closed() { test "$(curlbox "http://$assets/x?sig=verify-signature")" = 400; }
+wait_for 30 closed
+refused "$assets"
 
 step "Hide the token" "A token that GitHub sends back is x characters in the header and the body, a login that gh sends is replaced, and no command printed the token."
 ghrun echo api -i stub/echo-login
@@ -134,6 +143,8 @@ box dev grep -r . /home/dev > "$EVIDENCE/gh-files.txt"
 if grep -r -l -F -- "$token" "$EVIDENCE"; then echo "the token was printed or saved"; exit 1; fi
 
 step "Remove the module" "Once the module is removed, the download host and GitHub itself are refused again."
+redirect
+test "$(curlbox "http://$assets/x?sig=verify-signature")" = 200
 box root foblet module rm github
 refused "$assets"
 refused api.github.com

@@ -48,11 +48,10 @@ type seen struct {
 }
 
 type stub struct {
-	mu       sync.Mutex
-	jira     map[string]*jiraHost
-	requests map[string][]seen
-	files    map[string]attachmentFile
-	// githubTokens are the tokens api.github.com and uploads.github.com take
+	mu           sync.Mutex
+	jira         map[string]*jiraHost
+	requests     map[string][]seen
+	files        map[string]attachmentFile
 	githubTokens map[string]bool
 }
 

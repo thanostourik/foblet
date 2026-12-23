@@ -24,6 +24,7 @@ import (
 const (
 	loginHeader   = "Foblet-Login"
 	addressHeader = "Foblet-Address"
+	followWithin  = time.Minute
 )
 
 // logins are the kinds of service login a request can name. A module adds its own kind here.
@@ -47,7 +48,12 @@ type Server struct {
 	mu   sync.Mutex
 	made map[madeKey]forward.Login
 
-	redirectedBy map[string]string
+	redirects map[string]redirect
+}
+
+type redirect struct {
+	from  string
+	until time.Time
 }
 
 type madeKey struct {
@@ -65,7 +71,7 @@ type callerKey struct{}
 
 func New(lookup entry.Lookup, settings func() Settings) *Server {
 	return &Server{lookup: lookup, settings: settings, made: map[madeKey]forward.Login{},
-		redirectedBy: map[string]string{}, send: forward.Sender()}
+		redirects: map[string]redirect{}, send: forward.Sender()}
 }
 
 func (s *Server) HTTPServer() *http.Server {
@@ -225,9 +231,11 @@ func (s *Server) keepRedirect(from *url.URL, location string) {
 	if err != nil || to.Scheme != "https" {
 		return
 	}
+	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.redirectedBy[module.HostKey(to.Host)] = from.Host
+	maps.DeleteFunc(s.redirects, func(_ string, old redirect) bool { return now.After(old.until) })
+	s.redirects[module.HostKey(to.Host)] = redirect{from: from.Host, until: now.Add(followWithin)}
 }
 
 // redirectedTo lets a program such as gh, which sends every request to the socket, follow a
@@ -237,8 +245,8 @@ func (s *Server) redirectedTo(r *http.Request, now Settings) bool {
 		return false
 	}
 	s.mu.Lock()
-	from := s.redirectedBy[module.HostKey(r.Host)]
+	last := s.redirects[module.HostKey(r.Host)]
 	s.mu.Unlock()
-	front, ok := module.FrontFor(now.Modules, from)
-	return ok && front.Front.Type == module.Bearer
+	front, ok := module.FrontFor(now.Modules, last.from)
+	return ok && front.Front.Type == module.Bearer && time.Now().Before(last.until)
 }

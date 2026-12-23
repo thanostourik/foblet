@@ -360,8 +360,8 @@ type = "basic"
   hosts.
   - `basic`: the entry's username and secret, as an HTTP Basic login.
   - `bearer`: the entry's secret, as a Bearer token. When one of the hosts redirects to another host,
-    such as a download server, the service socket also takes `GET` and `HEAD` requests for that host,
-    and sends them with no login.
+    such as a download server, the service socket also takes `GET` and `HEAD` requests for that host
+    for a minute, and sends them with no login.
 
 The front login takes the request's `Authorization` header, so a service behind it must log in
 another way, for example with a session cookie. foblet refuses a request that would need the header

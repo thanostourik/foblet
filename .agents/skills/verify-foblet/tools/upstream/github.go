@@ -33,7 +33,6 @@ func bearerOf(r *http.Request) string {
 	return token
 }
 
-// githubDownload answers as the hosts GitHub redirects downloads to: with a signed address, and never with a login.
 func (s *stub) githubDownload(w http.ResponseWriter, r *http.Request, host string) {
 	if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 		http.Error(w, "stub: a login was sent to "+host, http.StatusBadRequest)
@@ -73,7 +72,6 @@ func zipOf(files map[string]string) []byte {
 	return buffer.Bytes()
 }
 
-// githubAPIServe answers the calls gh makes about the repository octo/demo, for a token set with "stub github".
 func (s *stub) githubAPIServe(w http.ResponseWriter, r *http.Request, host string, body []byte) {
 	s.mu.Lock()
 	known := s.githubTokens[bearerOf(r)]
