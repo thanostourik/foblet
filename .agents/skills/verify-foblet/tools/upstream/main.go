@@ -15,6 +15,8 @@ import (
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,6 +29,7 @@ import (
 
 const (
 	dataDir   = "/data"
+	brokenDir = "/data/broken"
 	jiraTime  = "2006-01-02T15:04:05.000-0700"
 	embedMost = 3
 	mediaHost = "api.media.atlassian.com"
@@ -187,7 +190,23 @@ func remoteIP(r *http.Request) string {
 	return ip
 }
 
+// passbolt passes a request on to the run's Passbolt, except for the path the host's file in brokenDir names, if any.
+func passbolt(w http.ResponseWriter, r *http.Request) {
+	broken, _ := os.ReadFile(filepath.Join(brokenDir, hostOf(r)))
+	if r.URL.Path == strings.TrimSpace(string(broken)) {
+		http.Error(w, "broken by the recipe", http.StatusInternalServerError)
+		return
+	}
+	(&httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
+		p.SetURL(&url.URL{Scheme: "https", Host: "passbolt.example.com"})
+	}}).ServeHTTP(w, r)
+}
+
 func (s *stub) serve(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(hostOf(r), "passbolt-") {
+		passbolt(w, r)
+		return
+	}
 	host := hostOf(r)
 	// unread=<code> answers that status at once, without reading the body, as a server refusing an upload does
 	refusal, refuseErr := strconv.Atoi(r.URL.Query().Get("unread"))

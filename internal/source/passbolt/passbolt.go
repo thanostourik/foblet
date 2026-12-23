@@ -40,7 +40,7 @@ func Open(saved []byte) (*Fetcher, string, error) {
 
 func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 	items, unreadable, err := f.fetch(ctx)
-	// a new client next time, in case this one's session is what failed; a fetch cut short says nothing about it
+	// a new client next time, in case this one's session or caches are what failed; a fetch cut short says nothing about it
 	if err != nil && ctx.Err() == nil {
 		f.client, f.kept = nil, nil
 	}
@@ -63,8 +63,6 @@ func (f *Fetcher) fetch(ctx context.Context) ([]entry.Item, int, error) {
 		}
 		f.client, f.kept = client, nil
 	}
-	// the client would otherwise use the metadata keys of its login until its session ends
-	f.client.ClearCache()
 	resources, err := f.client.GetResources(ctx, &api.GetResourcesOptions{ContainSecret: true})
 	if err != nil {
 		err = fmt.Errorf("fetching from Passbolt at %s failed: %w", f.connection.URL, err)
@@ -73,7 +71,7 @@ func (f *Fetcher) fetch(ctx context.Context) ([]entry.Item, int, error) {
 		}
 		return nil, 0, err
 	}
-	unreadable := 0
+	unreadable, refreshedKeys := 0, false
 	items := make([]entry.Item, 0, len(resources))
 	kept := make(map[[sha256.Size]byte]entry.Item, len(resources))
 	for _, resource := range resources {
@@ -90,6 +88,14 @@ func (f *Fetcher) fetch(ctx context.Context) ([]entry.Item, int, error) {
 			resourceType, err := f.client.GetResourceTypeCached(ctx, resource.ResourceTypeID)
 			if err != nil {
 				return nil, 0, fmt.Errorf("fetching from Passbolt at %s failed: %w", f.connection.URL, err)
+			}
+			// the client would otherwise use the shared keys of its login until its session ends
+			if resource.MetadataKeyType == api.MetadataKeyTypeSharedKey && !refreshedKeys {
+				f.client.ClearMetadataKeysCache()
+				if _, err := f.client.GetMetadataKeysCached(ctx); err != nil {
+					return nil, 0, fmt.Errorf("fetching from Passbolt at %s failed: %w", f.connection.URL, err)
+				}
+				refreshedKeys = true
 			}
 			if item, err = read(f.client, resource, *resourceType); err != nil {
 				log.Printf("passbolt: item %s is left out, it cannot be read: %v", resource.ID, err)

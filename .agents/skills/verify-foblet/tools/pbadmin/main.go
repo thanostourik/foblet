@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
@@ -32,7 +33,7 @@ const (
   pbadmin create-raw <email> <item json>   a v4 password-and-description item whose secret is the "password" text as it is
                                            (valid OpenPGP for the account, but not the JSON the type expects); with
                                            "corrupt":true, that message with its last bytes changed, so it cannot be decrypted
-  pbadmin update <email> <id> <item json>  the same fields; an empty or missing one keeps its value
+  pbadmin update <email> <id> <item json>  the same fields, of an item not shared; an empty or missing one keeps its value
   pbadmin set-type <email> <id> <slug>     change only the resource type of a v4 item
   pbadmin repair <email> <id> <item json>  give a v4 item a new password and description without reading its old secret
   pbadmin share <email> <id> <to email>    let another account read the item
@@ -271,20 +272,63 @@ func accountID(email string) (string, error) {
 	return strings.TrimSpace(string(id)), nil
 }
 
+// update leaves the ciphertext of what it does not change as it was, which helper.UpdateResource encrypts anew.
 func update(ctx context.Context, client *api.Client, id string, it item) error {
-	metadata, secret := map[string]any{}, map[string]any{}
-	for field, value := range map[string]string{"name": it.Name, "username": it.Username, "uri": it.URI} {
-		if value != "" {
-			metadata[field] = value
+	old, err := client.GetResource(ctx, id)
+	if err != nil {
+		return err
+	}
+	next := api.Resource{ResourceTypeID: old.ResourceTypeID, Name: old.Name, Username: old.Username, URI: old.URI,
+		Metadata: old.Metadata, MetadataKeyID: old.MetadataKeyID, MetadataKeyType: old.MetadataKeyType}
+	switch {
+	case it.Name == "" && it.Username == "" && it.URI == "":
+	case old.Metadata == "":
+		next.Name, next.Username, next.URI = cmp.Or(it.Name, old.Name), cmp.Or(it.Username, old.Username), cmp.Or(it.URI, old.URI)
+	case old.MetadataKeyType != api.MetadataKeyTypeUserKey:
+		return errors.New("update does not edit the metadata of a shared item")
+	default:
+		if next.Metadata, err = edited(client, old.Metadata, map[string]any{"name": it.Name, "username": it.Username, "uris": it.URI}); err != nil {
+			return err
 		}
 	}
-	// a v5 item can also have a description outside its secret, which helper.UpdateResource would write
-	for field, value := range map[string]string{"password": it.Password, "description": it.Description} {
-		if value != "" {
-			secret[field] = value
+	if it.Password != "" || it.Description != "" {
+		secret, err := client.GetSecret(ctx, id)
+		if err != nil {
+			return err
+		}
+		enc, err := edited(client, secret.Data, map[string]any{"password": it.Password, "description": it.Description})
+		if err != nil {
+			return err
+		}
+		next.Secrets = []api.Secret{{UserID: client.GetUserID(), Data: enc}}
+	}
+	_, err = client.UpdateResource(ctx, id, next)
+	return err
+}
+
+func edited(client *api.Client, encrypted string, fields map[string]any) (string, error) {
+	text, err := client.DecryptMessage(encrypted)
+	if err != nil {
+		return "", err
+	}
+	var all map[string]any
+	if err := json.Unmarshal([]byte(text), &all); err != nil {
+		return "", err
+	}
+	for field, value := range fields {
+		switch {
+		case value == "":
+		case field == "uris":
+			all[field] = []any{value}
+		default:
+			all[field] = value
 		}
 	}
-	return helper.UpdateResourceGeneric(ctx, client, id, metadata, secret)
+	merged, err := json.Marshal(all)
+	if err != nil {
+		return "", err
+	}
+	return client.EncryptMessage(string(merged))
 }
 
 func setType(ctx context.Context, email, id, slug string) error {

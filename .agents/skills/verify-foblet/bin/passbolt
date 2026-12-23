@@ -6,7 +6,8 @@
 #   passbolt create <email> '<item json>'   {"type":"v4|v5|auto","name","username","uri","password","description"}; prints the id
 #   passbolt create-raw <email> '<item json>'  v4 item whose secret is the "password" text as is (not JSON): foblet cannot
 #                                           read it; with "corrupt":true its secret cannot be decrypted either
-#   passbolt update <email> <id> '<item json>'  an empty or missing field keeps its value
+#   passbolt update <email> <id> '<item json>'  for an item not shared; an empty or missing field keeps its
+#                                           value, and what does not change keeps its ciphertext
 #   passbolt set-type <email> <id> <slug>   change only the resource type of a v4 item (password-string, ...)
 #   passbolt repair <email> <id> '<item json>'  give a v4 item a new password and description without reading its old secret
 #   passbolt share|unshare <email> <id> <to email>  let another account read the item, or no longer
