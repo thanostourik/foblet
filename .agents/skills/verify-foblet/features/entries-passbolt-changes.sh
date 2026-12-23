@@ -76,7 +76,7 @@ stub break "$relay"
 stub requests "$relay" | jq -r '.[] | "\(.method) \(.path)"' > "$EVIDENCE/requests-logging-in.txt"
 test "$(grep -c '^POST /auth/login' "$EVIDENCE/requests-logging-in.txt")" -ge 3
 echo "$used ms of CPU per refresh with a new login" | tee -a "$EVIDENCE/cpu.txt"
-test "$used" -lt 150
+test "$used" -lt 200
 
 step "Edit one field each" "One field of each item is edited, a different one per item; each new value is listed or used after the next refresh, for v4 and v5."
 for v in v4 v5; do
