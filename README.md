@@ -649,11 +649,9 @@ where foblet adds it. Checked with `gh` 2.108.0. Run the commands as the configu
    the signer, or a local address for `https://github.com`:
 
    ```sh
-   git config --global --remove-section credential.https://github.com
-   git config --global --remove-section credential.https://gist.github.com
+   git config --global --unset-all credential.https://github.com.helper
+   git config --global --unset-all credential.https://gist.github.com.helper
    ```
-
-   `fatal: no such section` means that there was nothing to remove.
 3. Make a new token at <https://github.com/settings/personal-access-tokens>, for only the
    repositories and permissions you need, and save it in foblet. Leave the username empty and paste
    the token as the secret:

@@ -194,6 +194,10 @@ func (s *Server) exchange(out *http.Request, to route, send forward.Send) (*http
 	if err != nil {
 		return nil, fmt.Errorf("the front login of the module %q: %w", to.front.Name, err)
 	}
+	// HTTP/1.1 sends a header without the spaces around it, and an answer must be searched for what was sent
+	if to.front.Front.Type == module.Bearer {
+		front.Secret = strings.TrimSpace(front.Secret)
+	}
 	frontSecrets := []string{front.Secret, forward.BasicValue(front.Username, front.Secret)}
 	sendWithFront := func(r *http.Request) (*http.Response, error) {
 		withFront := r.Clone(r.Context())

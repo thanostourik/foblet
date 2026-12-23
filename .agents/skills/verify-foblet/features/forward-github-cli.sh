@@ -37,12 +37,12 @@ refused() {
 # from_box <host>: the requests this box made to the host. Docker gives a removed box's address to a later one
 from_box() { stub requests "$1" | jq -c --arg ip "$ip" --arg since "$since" '[.[] | select(.from == $ip and .time > $since)]'; }
 
-step "Start box" "A fresh box has the token in an entry, and gh installed with no login."
-since=$(date -u +%Y-%m-%dT%H:%M:%S)
+step "Start box" "A fresh box has the token in an entry, saved with a space after it, and gh installed with no login."
 box up > /dev/null
+since=$(date -u +%Y-%m-%dT%H:%M:%S.%N)
 ip=$(box root hostname -I | tr -d ' \n')
 stub github "$token"
-printf '%s\n' "$token" | box root foblet set https://api.github.com --secret-file - > /dev/null
+printf '%s \n' "$token" | box root foblet set https://api.github.com --secret-file - > /dev/null
 if box dev gh auth status > "$EVIDENCE/before.txt" 2>&1; then exit 1; fi
 
 step "Refuse the redirect of a basic module" "A host that a basic module's host redirects to stays refused, as before."
