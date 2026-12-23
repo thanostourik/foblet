@@ -238,8 +238,7 @@ func (s *Server) keepRedirect(from *url.URL, location string) {
 	s.redirects[module.HostKey(to.Host)] = redirect{from: from.Host, until: now.Add(followWithin)}
 }
 
-// redirectedTo lets a program such as gh, which sends every request to the socket, follow a
-// redirect with no login. Any other host stays refused: the socket is not an open proxy.
+// Deliberate: only hosts that a redirect named, as the socket must not become an open proxy.
 func (s *Server) redirectedTo(r *http.Request, now Settings) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false

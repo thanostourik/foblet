@@ -646,13 +646,16 @@ where foblet adds it. Checked with `gh` 2.108.0. Run the commands as the configu
    and open a new terminal. A program may have read the old token already, so end it too: `gh auth
    logout` revokes a token that `gh auth login` made in the browser, and prints a warning for one that
    you have to delete yourself at <https://github.com/settings/tokens>.
-2. If `gh` is also git's login for GitHub (`gh auth setup-git`), remove that. git needs an SSH key in
-   the signer, or a local address for `https://github.com`:
+2. If `gh` is also git's login for GitHub (`gh auth setup-git`), remove that. git then needs an
+   SSH key in the signer:
 
    ```sh
    git config --global --unset-all credential.https://github.com.helper
    git config --global --unset-all credential.https://gist.github.com.helper
    ```
+
+   A local address for `https://github.com` works for git too, but it changes the address that `gh`
+   reads from a clone, so `gh` no longer knows the repository and needs `-R owner/repo` each time.
 3. Make a new token at <https://github.com/settings/personal-access-tokens>, for only the
    repositories and permissions you need, and save it in foblet. Leave the username empty and paste
    the token as the secret:

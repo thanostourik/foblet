@@ -74,9 +74,11 @@ refused "$assets"
 refused "$logs"
 refused example.com
 
-step "List and view" "gh lists and views pull requests and issues, and shows a pull request's checks and diff."
+step "List and view" "gh lists and views pull requests and issues, finds the repository of a clone with an SSH address, and shows a pull request's checks and diff."
 ghrun pr-list pr list -R octo/demo
 has pr-list 'verify pull request'
+box dev sh -c 'git init -q clone && cd clone && git remote add origin git@github.com:octo/demo.git && gh pr list' > "$EVIDENCE/pr-list-clone.txt"
+has pr-list-clone 'verify pull request'
 ghrun pr-view pr view 1 -R octo/demo
 has pr-view 'verify pull body'
 ghrun pr-checks pr checks 1 -R octo/demo
