@@ -3,10 +3,10 @@ package activity
 import (
 	"log/slog"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strings"
 
+	"github.com/thanostourik/foblet/internal/entry"
 	"github.com/thanostourik/foblet/internal/forward"
 )
 
@@ -44,16 +44,20 @@ func Exchange(out *http.Request, send forward.Send, exchange func(forward.Send) 
 	if err == nil {
 		status = response.StatusCode
 	}
-	Used(append(attributes, "method", out.Method, "url", withoutSecrets(out.URL), "status", status)...)
+	Used(append(attributes, "method", out.Method, "url", out.URL.Scheme+"://"+strings.ToLower(out.URL.Host)+shortenTokens(out.URL.EscapedPath()), "status", status)...)
 	return response, err
 }
 
-func withoutSecrets(address *url.URL) string {
-	path := escapeOrLongRun.ReplaceAllStringFunc(address.EscapedPath(), func(run string) string {
+func EntryKey(key string) string {
+	withoutQuery, _, _ := strings.Cut(entry.Normalize(key), "?")
+	return shortenTokens(withoutQuery)
+}
+
+func shortenTokens(path string) string {
+	return escapeOrLongRun.ReplaceAllStringFunc(path, func(run string) string {
 		if len(run) < shortestToken || !strings.ContainsAny(run, "0123456789") {
 			return run
 		}
 		return run[:tokenStart] + "..."
 	})
-	return address.Scheme + "://" + strings.ToLower(address.Host) + path
 }

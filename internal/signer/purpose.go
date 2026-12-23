@@ -42,6 +42,9 @@ func purpose(data []byte) []any {
 	var server struct{ Key []byte }
 	if ssh.Unmarshal(login.Rest, &server) == nil {
 		if key, err := ssh.ParsePublicKey(server.Key); err == nil {
+			if certificate, ok := key.(*ssh.Certificate); ok {
+				key = certificate.Key
+			}
 			attributes = append(attributes, "server", ssh.FingerprintSHA256(key))
 		}
 	}

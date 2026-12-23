@@ -2,12 +2,14 @@
 # touches: internal/activity/activity.go internal/signer/purpose.go internal/signer/signer.go internal/api/api.go internal/address/address.go internal/peer/peer.go
 # shares: stub-ssh-keys: the stub's authorized_keys file
 # expects: a request through the service socket is logged with the program, its pid, the login's entry, the method, the url and the status (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP, internal/peer/peer.go: ProgramName) -> Log a request
-# expects: a query, a header, a body and the entry's username and secret are never logged (internal/activity/activity.go: withoutSecrets) -> Log a request
+# expects: a query, a header, a body and the entry's username and secret are never logged (internal/activity/activity.go: shortenTokens) -> Log a request
 # expects: a request that got no answer is logged as failed (internal/activity/activity.go: Exchange) -> Log a failed request
 # expects: a request that foblet refuses, before or after it is routed, is not logged as a use (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP) -> Log a failed request
 # expects: a request through a front login names the front login's entry, next to the service login's or alone (internal/api/api.go: ServeHTTP) -> Log a front login
-# expects: a host and a login are logged in small letters, however the caller writes them (internal/api/api.go: route, internal/activity/activity.go: withoutSecrets) -> Write a host in capitals
-# expects: a long run of letters and digits in a path is cut to its first 7 characters, and other names and escapes stay (internal/activity/activity.go: withoutSecrets) -> Shorten tokens
+# expects: a host and a login are logged in small letters, however the caller writes them (internal/activity/activity.go: Exchange, internal/activity/activity.go: EntryKey) -> Write a host in capitals
+# expects: a long run of letters and digits in a path is cut to its first 7 characters, and other names and escapes stay (internal/activity/activity.go: shortenTokens) -> Shorten tokens
+# expects: an entry's address is logged without its query and with a token in it cut (internal/activity/activity.go: EntryKey) -> Shorten tokens, Log a front login
+# expects: a server with a host certificate is logged with the fingerprint of its host key (internal/signer/purpose.go: purpose) -> Log a server with a certificate
 # expects: a line break in a program's name, a path or a signature's namespace cannot start a log line (internal/activity/activity.go: Used) -> Refuse forged lines
 # expects: a long value is cut, so that the journal does not split its line (internal/activity/activity.go: Used) -> Refuse forged lines
 # expects: a git request through a local address is logged with the address and no program (internal/address/address.go: New) -> Log git over an address
@@ -19,6 +21,7 @@
 p=verify-activity
 host=$p.example.com front=front-$p.example.com down=$p-down.example.com
 git=git-$p.example.com jira=jira-$p.example.com
+gate="https://$front/Gate/T0k3nT0k3nT0k3nT0k3nT0k3n?q=gate-query"
 secret=$p-secret-1 user=$p-user
 key=$p-key repo=$p-repo
 sock=/run/foblet/ssh.sock
@@ -41,9 +44,10 @@ bearer=(-H 'Foblet-Login: bearer' -H "Foblet-Address: https://$host")
 step "Start box" "A box with a login, an unreachable login, a front login, a Jira, a git address and a key; nothing is logged as a use yet."
 box up > /dev/null
 printf '%s\n' "$secret" | box root foblet set "https://$host" --username "$user" --secret-file - > /dev/null
+printf '%s\n' "$secret" | box root foblet set "https://$host/hook/T0k3nT0k3nT0k3nT0k3nT0k3n" --secret-file - > /dev/null
 printf '%s\n' "$secret" | box root foblet set "https://$down:8443" --secret-file - > /dev/null
-printf '%s\n' "$secret" | box root foblet set "https://$front/gate" --username "$user" --secret-file - > /dev/null
-printf '[front]\nhosts = ["%s"]\nlogin = "https://%s/gate"\ntype = "basic"\n' "$front" "$front" | box put /dev/stdin /root/front.toml
+printf '%s\n' "$secret" | box root foblet set "$gate" --username "$user" --secret-file - > /dev/null
+printf '[front]\nhosts = ["%s"]\nlogin = "%s"\ntype = "basic"\n' "$front" "$gate" | box put /dev/stdin /root/front.toml
 box root foblet module add /root/front.toml
 jira-entry "$jira" "$user" "$secret" "$user-gate:$secret-gate"
 box dev sh -c 'mkdir -p /home/dev/keys && cd /home/dev/keys && ssh-keygen -q -t ed25519 -N "" -f key && ssh-keygen -q -t ed25519 -N "" -f extra'
@@ -75,7 +79,7 @@ test "$(uses)" = $((before + 1))
 
 step "Log a front login" "A request with only a front login names its entry, and foblet jira behind one names both entries."
 test "$(api "http://$front/page")" = 200
-logged "program=curl pid=[0-9]+ front=https://$front/gate method=GET url=https://$front/page status=200"
+logged "program=curl pid=[0-9]+ front=https://$front/gate/t0k3nt0\.\.\. method=GET url=https://$front/page status=200"
 box dev foblet jira --url "https://$jira" api GET /rest/api/2/myself > /dev/null
 logged "program=foblet pid=[0-9]+ login=https://$jira front=https://$jira/auth-gate method=GET url=https://$jira/rest/api/2/myself status=200"
 
@@ -86,6 +90,8 @@ logged "program=curl .* login=https://$host method=GET url=https://$host/capital
 step "Shorten tokens" "A token and a commit id in a path are cut to 7 characters; an escaped project name, a long word, a dashed name and an id stay."
 api "${bearer[@]}" "http://$host/hook/T0k3nT0k3nT0k3nT0k3nT0k3n/3f2a9bc41d5e6f708192a3b4c5d6e7f801234567" > /dev/null
 logged "program=curl .* url=https://$host/hook/T0k3nT0\.\.\./3f2a9bc\.\.\. status=200"
+api -H 'Foblet-Login: bearer' -H "Foblet-Address: https://$host/hook/T0k3nT0k3nT0k3nT0k3nT0k3n" "http://$host/hook/T0k3nT0k3nT0k3nT0k3nT0k3n/send" > /dev/null
+logged "program=curl .* login=https://$host/hook/t0k3nt0\.\.\. method=GET url=https://$host/hook/T0k3nT0\.\.\./send status=200"
 api "${bearer[@]}" "http://$host/projects/team%2Fcustomerportalservice/AbstractControllerFactory/customer-portal-v2-backend/0e5e3f7c-1a2b-4c3d-8e9f-001122334455" > /dev/null
 logged "program=curl .* url=https://$host/projects/team%2Fcustomerportalservice/AbstractControllerFactory/customer-portal-v2-backend/0e5e3f7c-1a2b-4c3d-8e9f-001122334455 status=200"
 
@@ -129,6 +135,14 @@ agent-raw dev sign "$(box dev cut -d' ' -f2 /home/dev/keys/extra.pub)" 0 | grep 
 agent-raw dev sign "$(box dev cut -d' ' -f2 /home/dev/keys/key.pub)" 0 > /dev/null
 logged "program=perl pid=[0-9]+ key=$key for=unknown"
 test "$(uses)" = $((before + 1))
+
+step "Log a server with a certificate" "An ssh login to a server that shows a host certificate is logged with the fingerprint ssh-keygen prints for its host key."
+box root sh -c 'mkdir -p /run/sshd /root/ca && cd /root/ca && ssh-keygen -q -t ed25519 -N "" -f ca && ssh-keygen -q -t ed25519 -N "" -f host && ssh-keygen -q -s ca -I verify -h -n localhost host.pub && install -m 644 ca.pub /home/dev/ca.pub'
+box dev sh -c 'mkdir -p -m 700 /home/dev/.ssh && cp /home/dev/keys/key.pub /home/dev/.ssh/authorized_keys && echo "@cert-authority * $(cat /home/dev/ca.pub)" > /home/dev/known-ca'
+box root systemd-run -q --unit=verify-sshd /usr/sbin/sshd -D -p 2222 -h /root/ca/host -o HostCertificate=/root/ca/host-cert.pub
+wait_for 10 box dev ssh -p 2222 -o UserKnownHostsFile=/home/dev/known-ca -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519-cert-v01@openssh.com localhost true
+certified=$(box root ssh-keygen -lf /root/ca/host.pub | cut -d' ' -f2 | sed 's/[+]/\\+/g')
+logged "program=ssh pid=[0-9]+ key=$key for=\"ssh login\" user=dev server=$certified"
 
 step "Who can read" "The configured user and another one read no line; the configured user in the group adm reads the log."
 for who in dev other; do

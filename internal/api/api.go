@@ -102,10 +102,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	forward.Forward(w, r, to.target, func(out *http.Request) (*http.Response, error) {
 		attributes := []any{"program", from.program, "pid", from.pid}
 		if to.login != nil {
-			attributes = append(attributes, "login", to.address)
+			attributes = append(attributes, "login", activity.EntryKey(to.address))
 		}
 		if to.front != nil {
-			attributes = append(attributes, "front", to.front.Front.Login)
+			attributes = append(attributes, "front", activity.EntryKey(to.front.Front.Login))
 		}
 		return activity.Exchange(out, s.send, func(send forward.Send) (*http.Response, error) {
 			return s.exchange(out, to, send)
@@ -171,7 +171,7 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 		return route{}, http.StatusBadGateway, err
 	}
 	to.login = s.loginFor(name, kind, base)
-	to.address = entry.Normalize(address)
+	to.address = address
 	return to, 0, nil
 }
 

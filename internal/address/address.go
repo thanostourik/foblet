@@ -115,7 +115,7 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 			forward.Forward(w, r, a.target(r), func(out *http.Request) (*http.Response, error) {
 				response, err := activity.Exchange(out, a.send, func(send forward.Send) (*http.Response, error) {
 					return forward.Exchange(out, a.login, send)
-				}, "address", a.name, "login", a.config.LoginKey())
+				}, "address", a.name, "login", activity.EntryKey(a.config.LoginKey()))
 				if err != nil {
 					return nil, err
 				}
