@@ -48,6 +48,10 @@ func Exchange(out *http.Request, login Login, send Send, secrets ...string) (*ht
 		response.Body.Close()
 		return nil, errors.New("the service switched protocols, which is not forwarded")
 	}
+	if response.StatusCode == http.StatusPartialContent {
+		response.Body.Close()
+		return nil, errors.New("the service sent only a part of its answer, so foblet cannot blank the login out of it, and does not forward it")
+	}
 	encoding := strings.Join(response.Header.Values("Content-Encoding"), ",")
 	if encoding != "" && !strings.EqualFold(encoding, "identity") {
 		response.Body.Close()

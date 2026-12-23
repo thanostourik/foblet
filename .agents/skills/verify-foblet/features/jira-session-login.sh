@@ -58,6 +58,8 @@ if j api --data '{"username":"verify-login-user","password":"nope"}' POST /rest/
 grep -q 'keeps its own Jira session' "$EVIDENCE/own-login.txt"
 if j api --data '{"username":"verify-login-user","password":"nope"}' POST /rest/auth/latest/session > "$EVIDENCE/own-login-latest.txt" 2>&1; then exit 1; fi
 grep -q 'keeps its own Jira session' "$EVIDENCE/own-login-latest.txt"
+if j api DELETE /rest/auth/1/session.json > "$EVIDENCE/own-logout-json.txt" 2>&1; then exit 1; fi
+grep -q 'keeps its own Jira session' "$EVIDENCE/own-logout-json.txt"
 if j api DELETE /rest/auth/1/session > "$EVIDENCE/own-logout.txt" 2>&1; then exit 1; fi
 grep -q 'keeps its own Jira session' "$EVIDENCE/own-logout.txt"
 j api GET /rest/api/2/myself | jq -e '.name == "verify-login-user"' > /dev/null
@@ -65,7 +67,7 @@ state "$host" | jq -e '.logins == 1 and .failed == 0 and .sessions == 1' > /dev/
 
 step "Refuse new token" "Creating a Jira token is refused in every spelling of the path that Jira takes, also with the basic login; listing the tokens is forwarded."
 n=0
-for path in /rest/pat/latest/tokens /rest/pat/1.0/tokens /REST/pat/latest/Tokens/ '//rest/pat/latest;x=1/tokens;y=2' /rest/pat/latest/tokens.json /rest/pat/latest/%74okens; do
+for path in /rest/pat/latest/tokens /rest/pat/1.0/tokens /REST/pat/latest/Tokens/ '//rest/pat/latest;x=1/tokens;y=2' /rest/pat/latest/tokens.json /rest/pat/latest/tokens.json/ '/rest/pat/latest/tokens.json;x=1.2' /rest/pat/latest/tokens/.json /rest/pat/latest/%74okens; do
   for login in jira basic; do
     n=$((n + 1))
     box dev curl -s -i --max-time 10 --path-as-is --unix-socket /run/foblet/api.sock -H "Foblet-Login: $login" -H "Foblet-Address: https://$host" -H 'Content-Type: application/json' --data '{"name":"verify"}' "http://$host$path" > "$EVIDENCE/token$n.txt"

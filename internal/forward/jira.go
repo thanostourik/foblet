@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path"
 	"sort"
 	"strings"
 	"sync"
@@ -168,13 +167,18 @@ func changesJira(r *http.Request, api, resource string) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return false
 	}
-	// Jira takes an extension, such as ".json", off the end of a REST path
-	segments := PathSegments(strings.TrimSuffix(r.URL.Path, path.Ext(r.URL.Path)))
-	if len(segments) < 4 {
+	var names []string
+	for _, segment := range PathSegments(r.URL.Path) {
+		// Jira takes an extension, such as ".json", off a REST path
+		if name, _, _ := strings.Cut(segment, "."); name != "" {
+			names = append(names, name)
+		}
+	}
+	if len(names) < 4 {
 		return false
 	}
 	// any version: Jira also answers /rest/auth/latest/session, and any version number in that place
-	last := segments[len(segments)-4:]
+	last := names[len(names)-4:]
 	return strings.EqualFold(last[0], "rest") && strings.EqualFold(last[1], api) && strings.EqualFold(last[3], resource)
 }
 

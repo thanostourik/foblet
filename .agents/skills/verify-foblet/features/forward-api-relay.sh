@@ -8,6 +8,7 @@
 # expects: the headers named by Connection and the hop-by-hop headers are dropped (internal/forward/relay.go: dropHopByHop, hopByHop) -> Strip request headers
 # expects: the service is asked for plain answers with Accept-Encoding identity, whatever the caller asked (internal/forward/relay.go: outgoingHeader) -> Strip request headers
 # expects: the caller's Range, Request-Range and If-Range headers are dropped, so a login that the service sends back cannot be fetched in unblanked parts (internal/forward/relay.go: outgoingHeader) -> Refuse partial answers
+# expects: a 206 answer, which nobody asked for, is answered 502 without the part it holds (internal/forward/relay.go: Exchange) -> Refuse partial answers
 # expects: an answer the service compressed anyway is answered 502, as nothing can blank the login out of it (internal/forward/relay.go: Exchange) -> Refuse compressed answer
 # expects: an answer whose Content-Encoding is identity is passed on (internal/forward/relay.go: Exchange) -> Refuse compressed answer
 # expects: a host behind a front login gets the front login too (internal/api/api.go: exchange) -> Front login
@@ -105,6 +106,10 @@ done
 api -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h" -H 'If-Range: "verify"' "http://$h/if-range" > "$EVIDENCE/if-range.txt"
 status_is if-range 200
 stub requests "$h" | jq -e '.[-1] | .path == "/if-range" and (.headers | has("If-Range") | not)' > /dev/null
+api -G -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h" --data-urlencode "body=${secret:0:10}" --data-urlencode 'status=206' "http://$h/part" > "$EVIDENCE/part.txt"
+status_is part 502
+grep -q 'foblet: the service sent only a part of its answer' "$EVIDENCE/part.txt"
+if grep -q "${secret:0:10}" "$EVIDENCE/part.txt"; then exit 1; fi
 
 step "Refuse compressed answer" "An answer that the service compressed although it was asked not to is answered 502 without its body; one marked identity is passed on."
 box dev curl -s -G --max-time 15 --data-urlencode "body=$secret" --data-urlencode 'gzip=1' "https://$h/gzip" | gunzip > "$EVIDENCE/gzip-direct.txt"

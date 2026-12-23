@@ -142,7 +142,7 @@ git = true
 and cookie, never passes the service's `Set-Cookie`, trailers or 1xx answers back, does not forward
 `TRACE`, `CONNECT`, a protocol upgrade or a path with `..` in it, and replaces a login that the
 service sends back with `x` characters. So that it can find that login, it always asks for the whole
-answer, uncompressed (it drops `Range`), and refuses an answer that comes back compressed. git over
+answer, uncompressed (it drops `Range`), and refuses an answer that comes back compressed or in part. git over
 HTTPS needs none of what it drops.
 
 After every change to the file, run `sudo foblet apply`.
@@ -610,7 +610,7 @@ exec cat /etc/foblet-example/items.json
   never passes the service's `Set-Cookie`, trailers or 1xx answers back, does not forward `TRACE`, `CONNECT`, a protocol upgrade
   or a path with `..` in it, and replaces a login that the service sends back with `x` characters.
   It drops `Range`, so an answer always comes whole and a partial download cannot be resumed, and it
-  refuses an answer that the service compressed. It does not follow redirects. By hand, with `curl`:
+  refuses an answer that the service sent compressed or in part. It does not follow redirects. By hand, with `curl`:
 
   ```sh
   curl --unix-socket /run/foblet/api.sock -H 'Foblet-Login: bearer' \
