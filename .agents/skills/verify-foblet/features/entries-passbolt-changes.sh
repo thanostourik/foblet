@@ -18,6 +18,7 @@ relay=passbolt-entries-passbolt-changes.example.com
 
 cleanup() {
   stub break "$relay" || true
+  stub forget "$relay" || true
   passbolt delete-user "$E" > /dev/null 2>&1 || true
   for v in v4 v5; do for f in username password; do stub forget "$p-$v-$f.example.com" || true; done; done
 }
@@ -69,8 +70,11 @@ test "$used" -lt 40
 
 step "Log in again" "While Passbolt says at every refresh that the session ended, each refresh logs in again, still without decrypting the ten items."
 stub break "$relay" /auth/is-authenticated.json
+stub forget "$relay"
 measure_refreshes
 stub break "$relay"
+stub requests "$relay" | jq -r '.[] | "\(.method) \(.path)"' > "$EVIDENCE/requests-logging-in.txt"
+test "$(grep -c '^POST /auth/login' "$EVIDENCE/requests-logging-in.txt")" -ge 3
 echo "$used ms of CPU per refresh with a new login" | tee -a "$EVIDENCE/cpu.txt"
 test "$used" -lt 150
 

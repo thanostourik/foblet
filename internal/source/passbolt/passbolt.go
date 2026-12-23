@@ -51,8 +51,10 @@ func (f *Fetcher) Fetch(ctx context.Context) ([]entry.Item, int, error) {
 }
 
 func (f *Fetcher) fetch(ctx context.Context) ([]entry.Item, int, error) {
-	sharedKeysCurrent := false
-	if f.client == nil || !f.client.CheckSession(ctx) {
+	if f.client != nil && f.client.CheckSession(ctx) {
+		// the client would otherwise use the shared keys of its login until its session ends
+		f.client.ClearMetadataKeysCache()
+	} else {
 		client, err := api.NewClient(&http.Client{Timeout: 30 * time.Second}, "foblet", f.connection.URL, f.connection.Key, f.connection.Passphrase)
 		if err != nil {
 			return nil, 0, fmt.Errorf("the saved Passbolt key or passphrase is not usable: %w", err)
@@ -66,7 +68,6 @@ func (f *Fetcher) fetch(ctx context.Context) ([]entry.Item, int, error) {
 			return nil, 0, err
 		}
 		f.client = client
-		sharedKeysCurrent = true
 	}
 	resources, err := f.client.GetResources(ctx, &api.GetResourcesOptions{ContainSecret: true})
 	if err != nil {
@@ -90,13 +91,11 @@ func (f *Fetcher) fetch(ctx context.Context) ([]entry.Item, int, error) {
 			if err != nil {
 				return nil, 0, f.failed(err)
 			}
-			// the client would otherwise use the shared keys of its login until its session ends
-			if resource.MetadataKeyType == api.MetadataKeyTypeSharedKey && !sharedKeysCurrent {
-				f.client.ClearMetadataKeysCache()
-				if _, err := f.client.GetMetadataKeysCached(ctx); err != nil {
+			if resource.MetadataKeyType == api.MetadataKeyTypeSharedKey {
+				// not a failure when nothing was read yet: the items that need no shared key are better than none
+				if _, err := f.client.GetMetadataKeysCached(ctx); err != nil && f.kept != nil {
 					return nil, 0, f.failed(err)
 				}
-				sharedKeysCurrent = true
 			}
 			if item, err = read(f.client, resource, *resourceType); err != nil {
 				log.Printf("passbolt: item %s is left out, it cannot be read: %v", resource.ID, err)

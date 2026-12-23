@@ -202,10 +202,6 @@ func passOnToPassbolt(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *stub) serve(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(hostOf(r), "passbolt-") {
-		passOnToPassbolt(w, r)
-		return
-	}
 	host := hostOf(r)
 	// unread=<code> answers that status at once, without reading the body, as a server refusing an upload does
 	refusal, refuseErr := strconv.Atoi(r.URL.Query().Get("unread"))
@@ -222,6 +218,10 @@ func (s *stub) serve(w http.ResponseWriter, r *http.Request) {
 	s.requests[host] = append(s.requests[host], seen{Time: time.Now().UTC().Format(time.RFC3339Nano), From: remoteIP(r),
 		Method: r.Method, Path: r.URL.RequestURI(), Headers: r.Header.Clone(), Body: shown})
 	s.mu.Unlock()
+	if strings.HasPrefix(hostOf(r), "passbolt-") {
+		passOnToPassbolt(w, r)
+		return
+	}
 	if refuseErr == nil {
 		// Go's HTTP/1.1 server holds such an answer back until the body arrives, so write it on the connection itself
 		if hijacker, can := w.(http.Hijacker); can {
