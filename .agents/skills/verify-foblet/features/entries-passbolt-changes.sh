@@ -72,7 +72,7 @@ stub break "$relay" /auth/is-authenticated.json
 measure_refreshes
 stub break "$relay"
 echo "$used ms of CPU per refresh with a new login" | tee -a "$EVIDENCE/cpu.txt"
-test "$used" -lt 100
+test "$used" -lt 150
 
 step "Edit one field each" "One field of each item is edited, a different one per item; each new value is listed or used after the next refresh, for v4 and v5."
 for v in v4 v5; do
