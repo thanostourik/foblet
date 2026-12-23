@@ -113,8 +113,9 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 				return
 			}
 			forward.Forward(w, r, a.target(r), func(out *http.Request) (*http.Response, error) {
-				response, err := forward.Exchange(out, a.login, a.send)
-				activity.Request(out, response, err, "address", a.name, "login", a.config.LoginKey())
+				response, err := activity.Exchange(out, a.send, func(send forward.Send) (*http.Response, error) {
+					return forward.Exchange(out, a.login, send)
+				}, "address", a.name, "login", a.config.LoginKey())
 				if err != nil {
 					return nil, err
 				}

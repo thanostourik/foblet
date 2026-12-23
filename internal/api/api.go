@@ -100,7 +100,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	forward.Forward(w, r, to.target, func(out *http.Request) (*http.Response, error) {
-		response, err := s.exchange(out, to)
 		attributes := []any{"program", from.program, "pid", from.pid}
 		if to.login != nil {
 			attributes = append(attributes, "login", to.address)
@@ -108,8 +107,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if to.front != nil {
 			attributes = append(attributes, "front", to.front.Front.Login)
 		}
-		activity.Request(out, response, err, attributes...)
-		return response, err
+		return activity.Exchange(out, s.send, func(send forward.Send) (*http.Response, error) {
+			return s.exchange(out, to, send)
+		}, attributes...)
 	})
 }
 
@@ -171,7 +171,7 @@ func (s *Server) route(r *http.Request, now Settings) (route, int, error) {
 		return route{}, http.StatusBadGateway, err
 	}
 	to.login = s.loginFor(name, kind, base)
-	to.address = strings.TrimRight(address, "/")
+	to.address = entry.Normalize(address)
 	return to, 0, nil
 }
 
@@ -189,24 +189,24 @@ func (s *Server) loginFor(name string, kind forward.Kind, base *url.URL) forward
 	return s.made[key]
 }
 
-func (s *Server) exchange(out *http.Request, to route) (*http.Response, error) {
+func (s *Server) exchange(out *http.Request, to route, send forward.Send) (*http.Response, error) {
 	if to.front == nil {
-		return forward.Exchange(out, to.login, s.send)
+		return forward.Exchange(out, to.login, send)
 	}
 	front, _, err := s.lookup(out.Context(), to.front.Front.Login)
 	if err != nil {
 		return nil, fmt.Errorf("the front login of the module %q: %w", to.front.Name, err)
 	}
 	frontSecrets := []string{front.Secret, forward.BasicValue(front.Username, front.Secret)}
-	send := func(r *http.Request) (*http.Response, error) {
+	sendWithFront := func(r *http.Request) (*http.Response, error) {
 		withFront := r.Clone(r.Context())
 		withFront.SetBasicAuth(front.Username, front.Secret)
-		response, err := s.send(withFront)
+		response, err := send(withFront)
 		// a login may keep this error after the front login's entry has changed
 		if err != nil {
 			return nil, forward.HideInError(err, frontSecrets...)
 		}
 		return response, nil
 	}
-	return forward.Exchange(out, to.login, send, frontSecrets...)
+	return forward.Exchange(out, to.login, sendWithFront, frontSecrets...)
 }

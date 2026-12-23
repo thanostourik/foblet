@@ -1,10 +1,12 @@
 # Read in the service's journal what each login and key was used for, by which program, with no secret in it.
 # touches: internal/activity/activity.go internal/signer/purpose.go internal/signer/signer.go internal/api/api.go internal/address/address.go internal/peer/peer.go
-# expects: a request through the service socket is logged with the program, its pid, the login's entry, the method, the url and the status (internal/activity/activity.go: Request, internal/api/api.go: ServeHTTP, internal/peer/peer.go: ProgramName) -> Log a request
+# shares: stub-ssh-keys: the stub's authorized_keys file
+# expects: a request through the service socket is logged with the program, its pid, the login's entry, the method, the url and the status (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP, internal/peer/peer.go: ProgramName) -> Log a request
 # expects: a query, a header, a body and the entry's username and secret are never logged (internal/activity/activity.go: withoutSecrets) -> Log a request
-# expects: a request that got no answer is logged as failed (internal/activity/activity.go: Request) -> Log a failed request
-# expects: a request that is refused before a login is added is not logged as a use (internal/api/api.go: ServeHTTP) -> Log a failed request
+# expects: a request that got no answer is logged as failed (internal/activity/activity.go: Exchange) -> Log a failed request
+# expects: a request that foblet refuses, before or after it is routed, is not logged as a use (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP) -> Log a failed request
 # expects: a request through a front login names the front login's entry, next to the service login's or alone (internal/api/api.go: ServeHTTP) -> Log a front login
+# expects: a host and a login are logged in small letters, however the caller writes them (internal/api/api.go: route, internal/activity/activity.go: withoutSecrets) -> Write a host in capitals
 # expects: a long run of letters and digits in a path is cut to its first 7 characters, and other names and escapes stay (internal/activity/activity.go: withoutSecrets) -> Shorten tokens
 # expects: a line break in a program's name, a path or a signature's namespace cannot start a log line (internal/activity/activity.go: Used) -> Refuse forged lines
 # expects: a long value is cut, so that the journal does not split its line (internal/activity/activity.go: Used) -> Refuse forged lines
@@ -66,6 +68,7 @@ logged "program=curl pid=[0-9]+ login=https://$down:8443 method=GET url=https://
 before=$(uses)
 test "$(api -H 'Foblet-Login: nosuch' -H "Foblet-Address: https://$host" "http://$host/refused")" = 400
 test "$(box other curl -sS -m 20 -o /dev/null -w '%{http_code}' --unix-socket /run/foblet/api.sock "${bearer[@]}" "http://$host/refused")" = 403
+test "$(api -H 'Foblet-Login: jira' -H "Foblet-Address: https://$jira" -X POST -d '{}' "http://$jira/rest/auth/1/session")" = 502
 test "$(api "${bearer[@]}" "http://$host/after-refused")" = 200
 logged "program=curl .* url=https://$host/after-refused status=200"
 test "$(uses)" = $((before + 1))
@@ -75,6 +78,10 @@ test "$(api "http://$front/page")" = 200
 logged "program=curl pid=[0-9]+ front=https://$front/gate method=GET url=https://$front/page status=200"
 box dev foblet jira --url "https://$jira" api GET /rest/api/2/myself > /dev/null
 logged "program=foblet pid=[0-9]+ login=https://$jira front=https://$jira/auth-gate method=GET url=https://$jira/rest/api/2/myself status=200"
+
+step "Write a host in capitals" "A request that names the host and the login in capitals is logged in small letters."
+test "$(api -H 'Foblet-Login: bearer' -H "Foblet-Address: https://${host^^}" "http://${host^^}/capitals")" = 200
+logged "program=curl .* login=https://$host method=GET url=https://$host/capitals status=200"
 
 step "Shorten tokens" "A token and a commit id in a path are cut to 7 characters; an escaped project name, a long word, a dashed name and an id stay."
 api "${bearer[@]}" "http://$host/hook/T0k3nT0k3nT0k3nT0k3nT0k3n/3f2a9bc41d5e6f708192a3b4c5d6e7f801234567" > /dev/null

@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/thanostourik/foblet/internal/forward"
 )
 
 // the journal splits a line at 48 KB, and a caller could write what the next line starts with
@@ -29,12 +31,21 @@ func Used(attributes ...any) {
 	slog.Info("used", attributes...)
 }
 
-func Request(sent *http.Request, response *http.Response, err error, attributes ...any) {
+func Exchange(out *http.Request, send forward.Send, exchange func(forward.Send) (*http.Response, error), attributes ...any) (*http.Response, error) {
+	used := false
+	response, err := exchange(func(r *http.Request) (*http.Response, error) {
+		used = true
+		return send(r)
+	})
+	if !used {
+		return response, err
+	}
 	var status any = "failed"
 	if err == nil {
 		status = response.StatusCode
 	}
-	Used(append(attributes, "method", sent.Method, "url", withoutSecrets(sent.URL), "status", status)...)
+	Used(append(attributes, "method", out.Method, "url", withoutSecrets(out.URL), "status", status)...)
+	return response, err
 }
 
 func withoutSecrets(address *url.URL) string {
@@ -44,5 +55,5 @@ func withoutSecrets(address *url.URL) string {
 		}
 		return run[:tokenStart] + "..."
 	})
-	return address.Scheme + "://" + address.Host + path
+	return address.Scheme + "://" + strings.ToLower(address.Host) + path
 }
