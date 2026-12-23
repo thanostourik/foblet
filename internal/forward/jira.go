@@ -161,14 +161,15 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 	return response, secrets, nil
 }
 
-var pathParameter = regexp.MustCompile(`;[^/]*`)
+var pathParameter = regexp.MustCompile(`(?i)(;|%3b)[^/]*`)
 
 func changesJira(r *http.Request, api, resource string) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return false
 	}
 	// Tomcat drops a ";" parameter before it decodes the path, so an encoded slash in one starts no
-	// segment there. A proxy that decodes first sees one
+	// segment there. A proxy that decodes first sees one, and a proxy that decodes only the "%3B" hands
+	// Tomcat a parameter
 	decodedLast, _ := url.PathUnescape(pathParameter.ReplaceAllString(r.URL.EscapedPath(), ""))
 	return isJiraResource(decodedLast, api, resource) || isJiraResource(r.URL.Path, api, resource)
 }

@@ -60,14 +60,20 @@ if j api --data '{"username":"verify-login-user","password":"nope"}' POST /rest/
 grep -q 'keeps its own Jira session' "$EVIDENCE/own-login-latest.txt"
 if j api DELETE /rest/auth/1/session.json > "$EVIDENCE/own-logout-json.txt" 2>&1; then exit 1; fi
 grep -q 'keeps its own Jira session' "$EVIDENCE/own-logout-json.txt"
+n=0
+for path in /rest/auth/1/session%3Bx=%2Fy /rest/auth/latest/session%3bx=%5cy; do
+  n=$((n + 1))
+  box dev curl -s -i --max-time 10 --unix-socket /run/foblet/api.sock -X DELETE -H 'Foblet-Login: jira' -H "Foblet-Address: https://$host" "http://$host$path" > "$EVIDENCE/own-logout-encoded$n.txt"
+  grep -q 'keeps its own Jira session' "$EVIDENCE/own-logout-encoded$n.txt"
+done
 if j api DELETE /rest/auth/1/session > "$EVIDENCE/own-logout.txt" 2>&1; then exit 1; fi
 grep -q 'keeps its own Jira session' "$EVIDENCE/own-logout.txt"
 j api GET /rest/api/2/myself | jq -e '.name == "verify-login-user"' > /dev/null
 state "$host" | jq -e '.logins == 1 and .failed == 0 and .sessions == 1' > /dev/null
 
-step "Refuse new token" "Creating a Jira token is refused in every spelling of the path that Jira takes, also with the basic and bearer logins; listing the tokens and a path that only resembles it are forwarded."
+step "Refuse new token" "Creating a Jira token is refused in every spelling of the path that Jira takes, also with the basic and bearer logins; listing the tokens, a path that only resembles it and another path with an encoded semicolon are forwarded."
 n=0
-for path in /rest/pat/latest/tokens /rest/pat/1.0/tokens /REST/pat/latest/Tokens/ '//rest/pat/latest;x=1/tokens;y=2' /rest/pat/latest/tokens.json /rest/pat/latest/tokens.json/ '/rest/pat/latest/tokens.json;x=1.2' /rest/pat/latest/tokens/.json '/rest/pat/latest/tokens;x=%2Fy' '/rest/pat/latest/tokens;x=%5Cy' '/rest;x=%2Fpat%2Flatest%2Ftokens' /rest/pat/latest/%74okens; do
+for path in /rest/pat/latest/tokens /rest/pat/1.0/tokens /REST/pat/latest/Tokens/ '//rest/pat/latest;x=1/tokens;y=2' /rest/pat/latest/tokens.json /rest/pat/latest/tokens.json/ '/rest/pat/latest/tokens.json;x=1.2' /rest/pat/latest/tokens/.json '/rest/pat/latest/tokens;x=%2Fy' '/rest/pat/latest/tokens;x=%5Cy' /rest/pat/latest/tokens%3Bx=%2Fy /rest/pat/latest/tokens%3bx=%5cy '/rest;x=%2Fpat%2Flatest%2Ftokens' /rest/pat/latest/%74okens; do
   for login in jira basic bearer; do
     n=$((n + 1))
     box dev curl -s -i --max-time 10 --path-as-is --unix-socket /run/foblet/api.sock -H "Foblet-Login: $login" -H "Foblet-Address: https://$host" -H 'Content-Type: application/json' --data '{"name":"verify"}' "http://$host$path" > "$EVIDENCE/token$n.txt"
@@ -80,6 +86,8 @@ j api GET /rest/pat/latest/tokens > "$EVIDENCE/token-list.txt" 2>&1 || true
 stub requests "$host" | jq -e 'any(.[]; .method == "GET" and .path == "/rest/pat/latest/tokens")' > /dev/null
 j api PUT /files/rest.client/pat.tests/v1/tokens.go > "$EVIDENCE/token-like.txt" 2>&1 || true
 stub requests "$host" | jq -e 'any(.[]; .method == "PUT" and .path == "/files/rest.client/pat.tests/v1/tokens.go")' > /dev/null
+box dev curl -s -i --max-time 10 --unix-socket /run/foblet/api.sock -X PUT -H 'Foblet-Login: jira' -H "Foblet-Address: https://$host" --data '1' "http://$host/rest/api/2/issue/$a/properties/x%3By%2Fz" > "$EVIDENCE/encoded-semicolon.txt"
+stub requests "$host" | jq -e --arg p "/rest/api/2/issue/$a/properties/x%3By%2Fz" 'any(.[]; .method == "PUT" and .path == $p)' > /dev/null
 
 step "Front login" "A Jira behind a front login is reached with the front login as well as the session."
 jira-entry "$front" verify-login-user verify-login-pass verify-front-user:verify-front-pass
