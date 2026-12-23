@@ -143,7 +143,7 @@ and cookie, never passes the service's `Set-Cookie`, trailers or 1xx answers bac
 `TRACE`, `CONNECT`, a protocol upgrade or a path with `..` in it, and replaces a login that the
 service sends back with `x` characters. So that it can find that login, it always asks for the whole
 answer, uncompressed (it drops `Range`), and refuses an answer that comes back compressed or in part. git over
-HTTPS needs none of what it drops.
+HTTPS needs none of what it drops. A connection that is idle for 30 seconds is closed.
 
 After every change to the file, run `sudo foblet apply`.
 
@@ -407,10 +407,10 @@ foblet jira --url https://jira.example.com search 'assignee = currentUser() AND 
   as plain text (Jira's wiki markup).
 - **Self-hosted Jira** logs in with a session, from the entry's username and password. The session
   stays in the service, and foblet logs in again when Jira ends it. A program's own login or logout
-  at `/rest/auth/1/session` (or `latest` in place of `1`) is refused, so it can't end the session or count as a failed login.
-  Creating a personal access token (`/rest/pat/<version>/tokens`) is refused with any login, because
-  Jira's answer would hold a new login that the program can read. A
-  host behind a front login gets that login too.
+  at `/rest/auth/<version>/session` is refused, so it can't end the session or count as a failed
+  login. A host behind a front login gets that login too.
+- Creating a personal access token (`/rest/pat/<version>/tokens`) is refused with any login, because
+  Jira's answer would hold a new login that the program can read.
 - **Jira Cloud** (`*.atlassian.net`) logs in with the entry's username as the account's email and
   its secret as an API token.
 - A redirect is followed only for a `GET` with no body, at most 10 times, and never from `https` to `http`. A
@@ -610,7 +610,8 @@ exec cat /etc/foblet-example/items.json
   never passes the service's `Set-Cookie`, trailers or 1xx answers back, does not forward `TRACE`, `CONNECT`, a protocol upgrade
   or a path with `..` in it, and replaces a login that the service sends back with `x` characters.
   It drops `Range`, so an answer always comes whole and a partial download cannot be resumed, and it
-  refuses an answer that the service sent compressed or in part. It does not follow redirects. By hand, with `curl`:
+  refuses an answer that the service sent compressed or in part. The service has handled the request
+  by then, so do not repeat a write after that error. It does not follow redirects. By hand, with `curl`:
 
   ```sh
   curl --unix-socket /run/foblet/api.sock -H 'Foblet-Login: bearer' \

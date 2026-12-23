@@ -36,8 +36,6 @@ const (
 
 var Jira = jiraKind()
 
-var pathParameter = regexp.MustCompile(`;[^/]*`)
-
 func jiraKind() Kind {
 	var mu sync.Mutex
 	byEntry := map[string]*entryLogin{}
@@ -163,24 +161,22 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 	return response, secrets, nil
 }
 
-func createsJiraToken(r *http.Request) bool {
-	return changesJira(r, "pat", "tokens")
-}
+var pathParameter = regexp.MustCompile(`;[^/]*`)
 
 func changesJira(r *http.Request, api, resource string) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return false
 	}
 	// Tomcat drops a ";" parameter before it decodes the path, so an encoded slash in one starts no
-	// segment there. A server that decodes first sees one
+	// segment there. A proxy that decodes first sees one
 	decodedLast, _ := url.PathUnescape(pathParameter.ReplaceAllString(r.URL.EscapedPath(), ""))
 	return isJiraResource(decodedLast, api, resource) || isJiraResource(r.URL.Path, api, resource)
 }
 
-func isJiraResource(address, api, resource string) bool {
-	address = strings.Join(PathSegments(address), "/")
+func isJiraResource(jiraPath, api, resource string) bool {
+	jiraPath = strings.Join(PathSegments(jiraPath), "/")
 	// Jira takes an extension, such as ".json", off the end of a REST path
-	segments := PathSegments(strings.TrimSuffix(address, path.Ext(address)))
+	segments := PathSegments(strings.TrimSuffix(jiraPath, path.Ext(jiraPath)))
 	if len(segments) < 4 {
 		return false
 	}

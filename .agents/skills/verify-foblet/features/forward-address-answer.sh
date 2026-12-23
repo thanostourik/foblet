@@ -9,6 +9,7 @@
 # expects: a Location at another host, port or scheme, an unparsable one and a relative one without a leading slash are left as they are (internal/address/address.go: localLocation) -> Rewrite Location
 # expects: a path-only Location stays a path (internal/address/address.go: localLocation) -> Rewrite Location under a path
 # expects: an upstream under a path has that path taken off a Location, and a Location outside it is left as it is (internal/address/address.go: localLocation, basePath) -> Rewrite Location under a path
+# expects: a Range of the caller is not passed on, and a compressed answer is answered 502, on a local address too (internal/forward/relay.go: outgoingHeader, Exchange) -> Whole and plain answers
 # expects: the login is blanked out of the answer's headers (internal/forward/hide.go: HideSecrets) -> Hide login
 # expects: the login is blanked out of the answer's body, every time it occurs, with x characters of the same length (internal/forward/hide.go: HideSecrets, blank) -> Hide login
 # expects: the Basic value of the login is blanked out of what the service sends back (internal/forward/hide.go: BasicValue, HideSecrets) -> Hide login
@@ -110,6 +111,13 @@ test "$(header_line hide X-Echo)" = "X-Echo: $(x ${#secret})"
 test "$(header_line hide X-Basic)" = "X-Basic: $(x ${#b64})"
 grep -q "^Content-Length: $((10 + 2 * ${#secret}))" "$EVIDENCE/hide.txt"
 if grep -q -e "$secret" -e "$b64" "$EVIDENCE/hide.txt"; then exit 1; fi
+
+step "Whole and plain answers" "A request for a part of an answer that holds the login gets the whole answer with the login blanked out; a compressed answer is answered 502."
+get range 7412 /range -H 'Range: bytes=0-9' --data-urlencode "body=$secret"
+status_is range 200
+test "$(body range)" = "$(x ${#secret})"
+get gzip 7412 /gzip --data-urlencode "body=$secret" --data-urlencode 'gzip=1'
+status_is gzip 502
 
 step "Refuse upgrade" "A request asking to switch to websocket is refused with 400 before it is sent, so what the service would send on the switched connection never arrives."
 before=$(stub requests "$h1" | jq length)

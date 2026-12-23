@@ -22,6 +22,10 @@ import (
 	"github.com/thanostourik/foblet/internal/peer"
 )
 
+const (
+	idleTimeout = 30 * time.Second
+)
+
 type Status struct {
 	Name       string
 	Local      string
@@ -62,7 +66,7 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 	a.login = kind.New(cfg.LoginKey(), lookup)
 	a.server = &http.Server{
 		ReadHeaderTimeout: 30 * time.Second,
-		IdleTimeout:       30 * time.Second,
+		IdleTimeout:       idleTimeout,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			uid, err := peer.LoopbackUID(conn)
 			if err != nil {
@@ -182,7 +186,7 @@ func (a *Address) localLocation(location, local string) string {
 	switch {
 	case target.Scheme == "" && target.Host == "" && strings.HasPrefix(target.Path, "/"):
 		local = ""
-	case target.Scheme == a.upstream.Scheme && strings.EqualFold(target.Hostname(), a.upstream.Hostname()) && port(target) == port(a.upstream):
+	case target.Scheme == a.upstream.Scheme && strings.EqualFold(target.Hostname(), a.upstream.Hostname()) && cmp.Or(target.Port(), "443") == cmp.Or(a.upstream.Port(), "443"):
 	default:
 		return location
 	}
@@ -202,10 +206,6 @@ func (a *Address) localLocation(location, local string) string {
 		local += "#" + target.EscapedFragment()
 	}
 	return local
-}
-
-func port(address *url.URL) string {
-	return cmp.Or(address.Port(), "443")
 }
 
 func (a *Address) Same(cfg config.Address, user string, allowedUID int) bool {

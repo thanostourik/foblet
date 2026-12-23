@@ -82,7 +82,7 @@ source, and stops with an error when one is renamed or changed:
 | `forward/jira.go: failedLoginPause` (no login after a failed one) | 1 min | 3 s |
 | `forward/jira.go: wrongLoginPause` (no login after a wrong password) | 1 h | 6 s |
 | `forward/jira.go: youngSession` | 10 s | 2 s |
-| `address.go: IdleTimeout` (a local address closes an idle connection) | 30 s | 6 s |
+| `address.go: idleTimeout` (a local address closes an idle connection) | 30 s | 6 s |
 
 Messages keep the product's words ("for a minute", "for an hour"). Timeouts that no feature waits on stay as they are
 (Jira answer 2 min, Passbolt client 30 s, service read timeouts).

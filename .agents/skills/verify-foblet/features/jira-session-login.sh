@@ -4,7 +4,7 @@
 # expects: view shows one issue with its links, attachments and comments (internal/cli/jira.go: view) -> View issue
 # expects: a self-hosted Jira is logged in with a session from the entry's username and password, and the session stays in the service (internal/forward/jira.go: jiraKind, internal/forward/jira.go: RoundTrip, internal/forward/jira.go: ensureSession, internal/forward/jira.go: current, internal/forward/jira.go: login, internal/forward/jira.go: postLogin) -> View issue
 # expects: a program's own login or logout at /rest/auth/1/session or latest is refused, and neither ends the session nor counts as a failed login (internal/forward/jira.go: RoundTrip, internal/forward/jira.go: changesJira) -> Refuse own login
-# expects: creating a Jira token is refused, with any version and spelling of the path and any login, and Jira never gets the request (internal/forward/relay.go: Exchange, internal/forward/jira.go: createsJiraToken, changesJira, isJiraResource) -> Refuse new token
+# expects: creating a Jira token is refused, with any version and spelling of the path and any login, and Jira never gets the request (internal/forward/relay.go: Exchange, internal/forward/jira.go: changesJira, isJiraResource) -> Refuse new token
 # expects: a host behind a front login gets that login too (internal/api/api.go: exchange) -> Front login
 # expects: a request for an address with no entry is refused (internal/forward/jira.go: RoundTrip) -> No entry
 # expects: a login Jira rejects with 401 says so, and is not tried again until the entry changes, whatever the address is spelled like (internal/forward/jira.go: login, internal/forward/jira.go: postLogin, internal/forward/jira.go: jiraKind) -> Wrong password
@@ -65,10 +65,10 @@ grep -q 'keeps its own Jira session' "$EVIDENCE/own-logout.txt"
 j api GET /rest/api/2/myself | jq -e '.name == "verify-login-user"' > /dev/null
 state "$host" | jq -e '.logins == 1 and .failed == 0 and .sessions == 1' > /dev/null
 
-step "Refuse new token" "Creating a Jira token is refused in every spelling of the path that Jira takes, also with the basic login; listing the tokens and a path that only resembles it are forwarded."
+step "Refuse new token" "Creating a Jira token is refused in every spelling of the path that Jira takes, also with the basic and bearer logins; listing the tokens and a path that only resembles it are forwarded."
 n=0
 for path in /rest/pat/latest/tokens /rest/pat/1.0/tokens /REST/pat/latest/Tokens/ '//rest/pat/latest;x=1/tokens;y=2' /rest/pat/latest/tokens.json /rest/pat/latest/tokens.json/ '/rest/pat/latest/tokens.json;x=1.2' /rest/pat/latest/tokens/.json '/rest/pat/latest/tokens;x=%2Fy' '/rest/pat/latest/tokens;x=%5Cy' '/rest;x=%2Fpat%2Flatest%2Ftokens' /rest/pat/latest/%74okens; do
-  for login in jira basic; do
+  for login in jira basic bearer; do
     n=$((n + 1))
     box dev curl -s -i --max-time 10 --path-as-is --unix-socket /run/foblet/api.sock -H "Foblet-Login: $login" -H "Foblet-Address: https://$host" -H 'Content-Type: application/json' --data '{"name":"verify"}' "http://$host$path" > "$EVIDENCE/token$n.txt"
     head -n 1 "$EVIDENCE/token$n.txt" | grep -q ' 502 '
