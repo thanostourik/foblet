@@ -49,7 +49,11 @@ func Exchange(out *http.Request, send forward.Send, exchange func(forward.Send) 
 }
 
 func EntryKey(key string) string {
-	withoutQuery, _, _ := strings.Cut(entry.Normalize(key), "?")
+	key = entry.Normalize(key)
+	if !entry.IsAddress(key) {
+		return key
+	}
+	withoutQuery, _, _ := strings.Cut(key, "?")
 	return shortenTokens(withoutQuery)
 }
 

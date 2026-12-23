@@ -1,7 +1,7 @@
 # Read in the service's journal what each login and key was used for, by which program, with no secret in it.
 # touches: internal/activity/activity.go internal/signer/purpose.go internal/signer/signer.go internal/api/api.go internal/address/address.go internal/peer/peer.go
 # shares: stub-ssh-keys: the stub's authorized_keys file
-# expects: a request through the service socket is logged with the program, its pid, the login's entry, the method, the url and the status (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP, internal/peer/peer.go: ProgramName) -> Log a request
+# expects: a request through the service socket is logged with the program, its pid, the login's entry, the method, the url and the status (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP, internal/peer/peer.go: UnixCaller) -> Log a request
 # expects: a query, a header, a body and the entry's username and secret are never logged (internal/activity/activity.go: shortenTokens) -> Log a request
 # expects: a request that got no answer is logged as failed (internal/activity/activity.go: Exchange) -> Log a failed request
 # expects: a request that foblet refuses, before or after it is routed, is not logged as a use (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP) -> Log a failed request

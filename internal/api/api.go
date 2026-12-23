@@ -61,11 +61,6 @@ type route struct {
 
 type callerKey struct{}
 
-type caller struct {
-	uid, pid int
-	program  string
-}
-
 func New(lookup entry.Lookup, settings func() Settings) *Server {
 	return &Server{lookup: lookup, settings: settings, made: map[madeKey]forward.Login{},
 		send: forward.Sender()}
@@ -77,19 +72,19 @@ func (s *Server) HTTPServer() *http.Server {
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
-			uid, pid, err := peer.UnixCaller(conn)
+			caller, err := peer.UnixCaller(conn)
 			if err != nil {
-				uid = -1
+				caller.UID = -1
 			}
-			return context.WithValue(ctx, callerKey{}, caller{uid: uid, pid: pid, program: peer.ProgramName(pid)})
+			return context.WithValue(ctx, callerKey{}, caller)
 		},
 	}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	now := s.settings()
-	from, _ := r.Context().Value(callerKey{}).(caller)
-	if from.uid != now.UID {
+	caller, _ := r.Context().Value(callerKey{}).(peer.Caller)
+	if caller.UID != now.UID {
 		w.Header().Set("Connection", "close")
 		fail(w, http.StatusForbidden, fmt.Errorf("only the user %q may use foblet's logins", now.User))
 		return
@@ -100,7 +95,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	forward.Forward(w, r, to.target, func(out *http.Request) (*http.Response, error) {
-		attributes := []any{"program", from.program, "pid", from.pid}
+		attributes := []any{"program", caller.Program, "pid", caller.PID}
 		if to.login != nil {
 			attributes = append(attributes, "login", activity.EntryKey(to.address))
 		}

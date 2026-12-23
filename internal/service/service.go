@@ -332,11 +332,11 @@ func (s *service) control() *http.Server {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       30 * time.Second,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
-			uid, _, err := peer.UnixCaller(conn)
+			caller, err := peer.UnixCaller(conn)
 			if err != nil {
-				uid = -1
+				caller.UID = -1
 			}
-			return context.WithValue(ctx, callerKey{}, uid)
+			return context.WithValue(ctx, callerKey{}, caller.UID)
 		},
 	}
 }

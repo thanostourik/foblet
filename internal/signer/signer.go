@@ -48,22 +48,21 @@ func New(names []string, lookup entry.Lookup) *Signer {
 
 func (s *Signer) Serve(conn net.Conn, allowedUID int) {
 	defer conn.Close()
-	uid, pid, err := peer.UnixCaller(conn)
+	caller, err := peer.UnixCaller(conn)
 	if err != nil {
 		log.Printf("signer: refused a connection: %v", err)
 		return
 	}
-	if uid != allowedUID {
-		log.Printf("signer: refused a connection from user id %d", uid)
+	if caller.UID != allowedUID {
+		log.Printf("signer: refused a connection from user id %d", caller.UID)
 		return
 	}
-	agent.ServeAgent(connection{Signer: s, program: peer.ProgramName(pid), pid: pid}, conn)
+	agent.ServeAgent(connection{Signer: s, caller: caller}, conn)
 }
 
 type connection struct {
 	*Signer
-	program string
-	pid     int
+	caller peer.Caller
 }
 
 func (s *Signer) Status(ctx context.Context) []KeyStatus {
@@ -145,7 +144,7 @@ func (c connection) SignWithFlags(key ssh.PublicKey, data []byte, flags agent.Si
 	if err != nil {
 		return nil, err
 	}
-	activity.Used(append([]any{"program", c.program, "pid", c.pid, "key", name}, purpose(data)...)...)
+	activity.Used(append([]any{"program", c.caller.Program, "pid", c.caller.PID, "key", name}, purpose(data)...)...)
 	return signature, nil
 }
 
