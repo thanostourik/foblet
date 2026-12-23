@@ -1,10 +1,10 @@
 # Read in the service's journal what each login and key was used for, by which program, with no secret in it.
-# touches: internal/activity/activity.go internal/signer/purpose.go internal/signer/signer.go internal/api/api.go internal/address/address.go internal/peer/peer.go
+# touches: internal/activity/activity.go internal/signer/purpose.go internal/signer/signer.go internal/api/api.go internal/address/address.go internal/peer/peer.go internal/forward/relay.go
 # shares: stub-ssh-keys: the stub's authorized_keys file
 # expects: a request through the service socket is logged with the program, its pid, the login's entry, the method, the url and the status (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP, internal/peer/peer.go: UnixCaller) -> Log a request
 # expects: a query, a header, a body and the entry's username and secret are never logged (internal/activity/activity.go: withoutSecrets) -> Log a request
-# expects: a request that got no answer is logged as failed (internal/activity/activity.go: Exchange) -> Log a failed request
-# expects: a request that foblet refuses, before or after it is routed, is not logged as a use (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP) -> Log a failed request
+# expects: a request that got no answer, or one foblet cannot pass on because it is partial or compressed, is logged as failed (internal/activity/activity.go: Exchange, internal/forward/relay.go: Exchange) -> Log a failed request
+# expects: a request that foblet refuses, before or after it is routed, is not logged as a use (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP, internal/forward/relay.go: Exchange) -> Log a failed request
 # expects: a request through a front login names the front login's entry, next to the service login's or alone (internal/api/api.go: ServeHTTP) -> Log a front login
 # expects: a host and a login are logged in small letters, however the caller writes them (internal/activity/activity.go: Exchange, internal/activity/activity.go: EntryKey) -> Write a host in capitals
 # expects: a long run of letters and digits in a path is cut to its first 7 characters, and other names and escapes stay (internal/activity/activity.go: withoutSecrets) -> Shorten tokens
@@ -68,16 +68,22 @@ for text in query-text header-text body-text "$secret" "$user"; do
   if grep -q -F -- "$text" "$EVIDENCE/request.txt"; then echo "the journal holds $text"; exit 1; fi
 done
 
-step "Log a failed request" "A request to a service that cannot be reached is logged as failed; one that foblet refuses, and one of another user, are not logged as a use."
+step "Log a failed request" "A request to a service that cannot be reached is logged as failed; so are one with a partial and one with a compressed answer; one that foblet refuses, such as the creation of a Jira token, and one of another user are not logged as a use."
 test "$(api -H 'Foblet-Login: bearer' -H "Foblet-Address: https://$down:8443" "http://$down:8443/x")" = 502
 logged "program=curl pid=[0-9]+ login=https://$down:8443 method=GET url=https://$down:8443/x status=failed"
 before=$(uses)
 test "$(api -H 'Foblet-Login: nosuch' -H "Foblet-Address: https://$host" "http://$host/refused")" = 400
 test "$(box other curl -sS -m 20 -o /dev/null -w '%{http_code}' --unix-socket /run/foblet/api.sock "${bearer[@]}" "http://$host/refused")" = 403
 test "$(api -H 'Foblet-Login: jira' -H "Foblet-Address: https://$jira" -X POST -d '{}' "http://$jira/rest/auth/1/session")" = 502
+test "$(api -H 'Foblet-Login: jira' -H "Foblet-Address: https://$jira" -X POST -d '{}' "http://$jira/rest/pat/latest/tokens")" = 502
+test "$(api "${bearer[@]}" -X POST -d '{}' "http://$host/rest/pat/latest/tokens")" = 502
 test "$(api "${bearer[@]}" "http://$host/after-refused")" = 200
 logged "program=curl .* url=https://$host/after-refused status=200"
 test "$(uses)" = $((before + 1))
+test "$(api "${bearer[@]}" "http://$host/part?status=206&body=part")" = 502
+logged "program=curl .* url=https://$host/part status=failed"
+test "$(api "${bearer[@]}" "http://$host/compressed?gzip=1&body=whole")" = 502
+logged "program=curl .* url=https://$host/compressed status=failed"
 
 step "Log a front login" "A request with only a front login names its entry, and foblet jira behind one names both entries."
 test "$(api "http://$front/page")" = 200
