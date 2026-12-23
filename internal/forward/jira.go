@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -33,6 +35,8 @@ const (
 )
 
 var Jira = jiraKind()
+
+var pathParameter = regexp.MustCompile(`;[^/]*`)
 
 func jiraKind() Kind {
 	var mu sync.Mutex
@@ -167,18 +171,21 @@ func changesJira(r *http.Request, api, resource string) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return false
 	}
-	var names []string
-	for _, segment := range PathSegments(r.URL.Path) {
-		// Jira takes an extension, such as ".json", off a REST path
-		if name, _, _ := strings.Cut(segment, "."); name != "" {
-			names = append(names, name)
-		}
-	}
-	if len(names) < 4 {
+	// Tomcat drops a ";" parameter before it decodes the path, so an encoded slash in one starts no
+	// segment there. A server that decodes first sees one
+	decodedLast, _ := url.PathUnescape(pathParameter.ReplaceAllString(r.URL.EscapedPath(), ""))
+	return isJiraResource(decodedLast, api, resource) || isJiraResource(r.URL.Path, api, resource)
+}
+
+func isJiraResource(address, api, resource string) bool {
+	address = strings.Join(PathSegments(address), "/")
+	// Jira takes an extension, such as ".json", off the end of a REST path
+	segments := PathSegments(strings.TrimSuffix(address, path.Ext(address)))
+	if len(segments) < 4 {
 		return false
 	}
 	// any version: Jira also answers /rest/auth/latest/session, and any version number in that place
-	last := names[len(names)-4:]
+	last := segments[len(segments)-4:]
 	return strings.EqualFold(last[0], "rest") && strings.EqualFold(last[1], api) && strings.EqualFold(last[3], resource)
 }
 

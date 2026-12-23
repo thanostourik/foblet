@@ -50,12 +50,12 @@ func Exchange(out *http.Request, login Login, send Send, secrets ...string) (*ht
 	}
 	if response.StatusCode == http.StatusPartialContent {
 		response.Body.Close()
-		return nil, errors.New("the service sent only a part of its answer, so foblet cannot blank the login out of it, and does not forward it")
+		return nil, errors.New("the service got the request, but sent only a part of its answer, and foblet cannot blank the login out of a part")
 	}
 	encoding := strings.Join(response.Header.Values("Content-Encoding"), ",")
 	if encoding != "" && !strings.EqualFold(encoding, "identity") {
 		response.Body.Close()
-		return nil, errors.New("the service compressed its answer, so foblet cannot blank the login out of it, and does not forward it")
+		return nil, errors.New("the service got the request, but compressed its answer, and foblet cannot blank the login out of that")
 	}
 	HideSecrets(response, secrets...)
 	return response, nil

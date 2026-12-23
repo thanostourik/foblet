@@ -108,7 +108,7 @@ status_is if-range 200
 stub requests "$h" | jq -e '.[-1] | .path == "/if-range" and (.headers | has("If-Range") | not)' > /dev/null
 api -G -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h" --data-urlencode "body=${secret:0:10}" --data-urlencode 'status=206' "http://$h/part" > "$EVIDENCE/part.txt"
 status_is part 502
-grep -q 'foblet: the service sent only a part of its answer' "$EVIDENCE/part.txt"
+grep -q 'foblet: the service got the request, but sent only a part of its answer' "$EVIDENCE/part.txt"
 if grep -q "${secret:0:10}" "$EVIDENCE/part.txt"; then exit 1; fi
 
 step "Refuse compressed answer" "An answer that the service compressed although it was asked not to is answered 502 without its body; one marked identity is passed on."
@@ -116,7 +116,7 @@ box dev curl -s -G --max-time 15 --data-urlencode "body=$secret" --data-urlencod
 test "$(cat "$EVIDENCE/gzip-direct.txt")" = "$secret"
 api -G -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h" --data-urlencode "body=$secret" --data-urlencode 'gzip=1' "http://$h/gzip" > "$EVIDENCE/gzip.txt"
 status_is gzip 502
-grep -a -q 'foblet: the service compressed its answer' "$EVIDENCE/gzip.txt"
+grep -a -q 'foblet: the service got the request, but compressed its answer' "$EVIDENCE/gzip.txt"
 api -G -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h" --data-urlencode "body=$secret" --data-urlencode 'header=Content-Encoding:identity' "http://$h/identity" > "$EVIDENCE/identity.txt"
 status_is identity 200
 test "$(body identity)" = "$(x ${#secret})"
