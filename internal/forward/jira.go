@@ -10,7 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"slices"
+	"path"
 	"sort"
 	"strings"
 	"sync"
@@ -50,7 +50,7 @@ func jiraKind() Kind {
 		if byEntry[key] == nil {
 			byEntry[key] = &entryLogin{}
 		}
-		return &jiraSession{address: address, sessionPath: PathSegments(base.Path + jiraSessionPath), lookup: lookup, entry: byEntry[key]}
+		return &jiraSession{address: address, lookup: lookup, entry: byEntry[key]}
 	}}
 }
 
@@ -60,16 +60,16 @@ func JiraCloud(address *url.URL) bool {
 
 var (
 	errOwnLogin  = errors.New("this login keeps its own Jira session, and does not forward a login or logout")
+	errNewToken  = errors.New("creating a Jira token is not forwarded: the answer would hold a new login that the caller can read")
 	errResend    = errors.New("Jira had ended the session, and foblet logged in again, but it keeps no body over 16 MiB to send twice: send the request again")
 	errNoSession = errors.New("the Jira session ended, or its entry changed, while this request waited: send the request again")
 	errAnonymous = errors.New("Jira answered as if nobody were logged in, though foblet had just logged in: it did not take the session")
 )
 
 type jiraSession struct {
-	address     string
-	sessionPath []string
-	lookup      entry.Lookup
-	entry       *entryLogin
+	address string
+	lookup  entry.Lookup
+	entry   *entryLogin
 
 	mu      sync.Mutex
 	session session
@@ -103,7 +103,7 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 	secrets := []string{using.Secret}
 	// a program's own login attempt would count as a failed login of the real account, and its
 	// logout would end the session for every other program
-	if j.isOwnLogin(r) {
+	if changesJira(r, "auth", "session") {
 		return nil, secrets, errOwnLogin
 	}
 	var body []byte
@@ -160,18 +160,22 @@ func (j *jiraSession) RoundTrip(r *http.Request, send Send) (*http.Response, []s
 	return response, secrets, nil
 }
 
-func (j *jiraSession) isOwnLogin(r *http.Request) bool {
+func createsJiraToken(r *http.Request) bool {
+	return changesJira(r, "pat", "tokens")
+}
+
+func changesJira(r *http.Request, api, resource string) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return false
 	}
-	segments := PathSegments(r.URL.Path)
-	if len(segments) != len(j.sessionPath) {
+	// Jira takes an extension, such as ".json", off the end of a REST path
+	segments := PathSegments(strings.TrimSuffix(r.URL.Path, path.Ext(r.URL.Path)))
+	if len(segments) < 4 {
 		return false
 	}
-	// Jira also answers /rest/auth/latest/session, and any version number in that place
-	version := len(j.sessionPath) - 2
-	return slices.EqualFunc(segments[:version], j.sessionPath[:version], strings.EqualFold) &&
-		strings.EqualFold(segments[version+1], j.sessionPath[version+1])
+	// any version: Jira also answers /rest/auth/latest/session, and any version number in that place
+	last := segments[len(segments)-4:]
+	return strings.EqualFold(last[0], "rest") && strings.EqualFold(last[1], api) && strings.EqualFold(last[3], resource)
 }
 
 func (j *jiraSession) ensureSession(ctx context.Context, using entry.Entry, ended int, send Send) (int, error) {

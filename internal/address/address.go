@@ -1,6 +1,7 @@
 package address
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -61,6 +62,7 @@ func New(name string, cfg config.Address, user string, allowedUID int, lookup en
 	a.login = kind.New(cfg.LoginKey(), lookup)
 	a.server = &http.Server{
 		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       30 * time.Second,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
 			uid, err := peer.LoopbackUID(conn)
 			if err != nil {
@@ -203,13 +205,7 @@ func (a *Address) localLocation(location, local string) string {
 }
 
 func port(address *url.URL) string {
-	switch {
-	case address.Port() != "":
-		return address.Port()
-	case address.Scheme == "https":
-		return "443"
-	}
-	return "80"
+	return cmp.Or(address.Port(), "443")
 }
 
 func (a *Address) Same(cfg config.Address, user string, allowedUID int) bool {

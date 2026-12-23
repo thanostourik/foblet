@@ -16,6 +16,8 @@
 # expects: connect with no terminal and no --key-file says to give it (internal/cli/connect.go: connectPassbolt) -> Refuse without terminal
 # expects: connect with no terminal and no --passphrase-file says to give it (internal/cli/connect.go: connectPassbolt) -> Refuse without terminal
 # expects: connect with a key file that cannot be read fails with the reason (internal/cli/connect.go: connectPassbolt) -> Refuse without terminal
+# expects: connect refuses an address that is not https, unless it is http on this machine, before it reads the key (internal/cli/connect.go: connectPassbolt) -> Refuse plain http
+# expects: a source that was saved with an http address is still used by the service (internal/source/passbolt/passbolt.go: Open) -> Saved http source
 # expects: connect reads the key from standard input when the key file is "-" (internal/cli/connect.go: connectPassbolt) -> Connect account B
 
 A=verify-entries-connect-1@example.com
@@ -68,6 +70,13 @@ expect_fail 'only one file can be "-": standard input can be read once' box root
 expect_fail 'open /root/missing.key: no such file or directory' box root foblet connect passbolt --url "$url" --key-file /root/missing.key --passphrase-file /root/a.pass
 no_source
 
+step "Refuse plain http" "connect to an http address on another machine, or to one with no scheme, is refused before the key is read; http on this machine is tried."
+for plain in http://passbolt.example.com passbolt.example.com; do
+  expect_fail "foblet logs in to $plain, so it must be an https:// address (or http:// on this machine)" box root foblet connect passbolt --url "$plain" --key-file /root/missing.key --passphrase-file /root/a.pass
+done
+expect_fail 'nothing was saved: Passbolt login at http://127.0.0.1:9 failed' box root foblet connect passbolt --url http://127.0.0.1:9 --key-file /root/a.key --passphrase-file /root/a.pass
+no_source
+
 step "Wrong passphrase saves nothing" "connect with the right key and a wrong passphrase fails with nothing was saved, and the store has no source."
 expect_fail 'nothing was saved: the saved Passbolt key or passphrase is not usable' box root foblet connect passbolt --url "$url" --key-file /root/a.key --passphrase-file /root/wrong.pass
 no_source
@@ -89,6 +98,13 @@ step "Restart service" "After the service restarts, it logs in with the saved ke
 box root systemctl restart foblet
 wait_for 30 sh -c "box dev foblet status | grep -Eq 'passbolt +$url, 1 entry'"
 wait_for 15 sh -c "box dev foblet list | grep -q 'passbolt  verify-entries-connect-item'"
+
+step "Saved http source" "The service still logs in to a saved http address: the run's Passbolt answers it with a redirect to https, which the status reports."
+box root sh -c 'sed -i s#https://passbolt#http://passbolt# /var/lib/foblet/source.json && systemctl restart foblet'
+redirected() { box dev foblet status > "$EVIDENCE/saved-http.txt" || true; grep -q 'Passbolt login at http://passbolt.example.com failed: .*redirect to https://passbolt.example.com' "$EVIDENCE/saved-http.txt"; }
+wait_for 30 redirected
+box root sh -c 'sed -i s#http://passbolt#https://passbolt# /var/lib/foblet/source.json && systemctl restart foblet'
+wait_for 30 sh -c "box dev foblet status | grep -Eq 'passbolt +$url, 1 entry'"
 
 step "Connect account B" "connect again with --replace and the key from standard input connects to the second account: it prints 0 entries, the source is replaced, and the service no longer lists account A's item."
 box root foblet connect passbolt --url "$url" --key-file - --passphrase-file /root/b.pass --replace < "$accounts/$B.key" | tee "$EVIDENCE/connect-b.txt"

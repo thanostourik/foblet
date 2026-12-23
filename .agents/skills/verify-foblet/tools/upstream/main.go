@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
@@ -168,8 +169,6 @@ func main() {
 		only.NextProtos = []string{"http/1.1"}
 		return only, nil
 	}
-	// plain HTTP on 80 for http://<name>.example.com upstreams, answered like 443
-	go func() { log.Println(http.ListenAndServe(":80", http.HandlerFunc(s.serve))) }()
 	server := &http.Server{Addr: ":443", Handler: http.HandlerFunc(s.serve), ReadHeaderTimeout: 30 * time.Second, TLSConfig: base}
 	log.Fatal(server.ListenAndServeTLS("", ""))
 }
@@ -306,6 +305,19 @@ func echo(w http.ResponseWriter, r *http.Request, body []byte) {
 	}
 	if text, ok := q["body"]; ok {
 		w.Header().Set("Content-Type", "text/plain")
+		if r.Header.Get("Range") != "" {
+			http.ServeContent(w, r, "", time.Time{}, strings.NewReader(text[0]))
+			return
+		}
+		// gzip=1 compresses the body, whatever encoding the request accepts
+		if q.Has("gzip") {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.WriteHeader(status)
+			zipped := gzip.NewWriter(w)
+			io.WriteString(zipped, text[0])
+			zipped.Close()
+			return
+		}
 		if q.Has("notype") { // notype=1 sends no Content-Type at all
 			w.Header()["Content-Type"] = nil
 		}

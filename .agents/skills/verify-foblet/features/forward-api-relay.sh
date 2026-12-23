@@ -7,6 +7,9 @@
 # expects: every Foblet- header of the caller is dropped (internal/forward/relay.go: outgoingHeader) -> Strip request headers
 # expects: the headers named by Connection and the hop-by-hop headers are dropped (internal/forward/relay.go: dropHopByHop, hopByHop) -> Strip request headers
 # expects: the service is asked for plain answers with Accept-Encoding identity, whatever the caller asked (internal/forward/relay.go: outgoingHeader) -> Strip request headers
+# expects: the caller's Range, Request-Range and If-Range headers are dropped, so a login that the service sends back cannot be fetched in unblanked parts (internal/forward/relay.go: outgoingHeader) -> Refuse partial answers
+# expects: an answer the service compressed anyway is answered 502, as nothing can blank the login out of it (internal/forward/relay.go: Exchange) -> Refuse compressed answer
+# expects: an answer whose Content-Encoding is identity is passed on (internal/forward/relay.go: Exchange) -> Refuse compressed answer
 # expects: a host behind a front login gets the front login too (internal/api/api.go: exchange) -> Front login
 # expects: the front login is blanked out of the answer, as the secret and as its Basic value (internal/api/api.go: exchange, internal/forward/relay.go: Exchange, internal/forward/hide.go: HideSecrets) -> Front login
 # expects: a front login that an error quotes is blanked out of that error (internal/api/api.go: exchange, internal/forward/hide.go: HideInError) -> Hide front login in error
@@ -86,6 +89,32 @@ test "$(body hide)" = "pre $(x ${#secret}) post $(x ${#secret})"
 test "$(header_line hide X-Echo)" = "X-Echo: $(x ${#secret})"
 grep -q "^Content-Length: $((10 + 2 * ${#secret}))" "$EVIDENCE/hide.txt"
 if grep -q "$secret" "$EVIDENCE/hide.txt"; then exit 1; fi
+
+step "Refuse partial answers" "Two requests for the two halves of an answer that holds the login each get the whole answer, with the login blanked out."
+box dev curl -s -i -G --max-time 15 -H 'Range: bytes=0-9' --data-urlencode "body=$secret" "https://$h/range" > "$EVIDENCE/range-direct.txt"
+status_is range-direct 206
+test "$(body range-direct)" = "${secret:0:10}"
+n=0
+for range in 'Range: bytes=0-9' 'Range: bytes=10-' 'Request-Range: bytes=0-9'; do
+  n=$((n + 1))
+  api -G -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h" -H "$range" --data-urlencode "body=$secret" "http://$h/range" > "$EVIDENCE/range$n.txt"
+  status_is "range$n" 200
+  test "$(body "range$n")" = "$(x ${#secret})"
+  stub requests "$h" | jq -e '.[-1] | (.path | startswith("/range")) and (.headers | (has("Range") or has("Request-Range")) | not)' > /dev/null
+done
+api -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h" -H 'If-Range: "verify"' "http://$h/if-range" > "$EVIDENCE/if-range.txt"
+status_is if-range 200
+stub requests "$h" | jq -e '.[-1] | .path == "/if-range" and (.headers | has("If-Range") | not)' > /dev/null
+
+step "Refuse compressed answer" "An answer that the service compressed although it was asked not to is answered 502 without its body; one marked identity is passed on."
+box dev curl -s -G --max-time 15 --data-urlencode "body=$secret" --data-urlencode 'gzip=1' "https://$h/gzip" | gunzip > "$EVIDENCE/gzip-direct.txt"
+test "$(cat "$EVIDENCE/gzip-direct.txt")" = "$secret"
+api -G -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h" --data-urlencode "body=$secret" --data-urlencode 'gzip=1' "http://$h/gzip" > "$EVIDENCE/gzip.txt"
+status_is gzip 502
+grep -a -q 'foblet: the service compressed its answer' "$EVIDENCE/gzip.txt"
+api -G -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h" --data-urlencode "body=$secret" --data-urlencode 'header=Content-Encoding:identity' "http://$h/identity" > "$EVIDENCE/identity.txt"
+status_is identity 200
+test "$(body identity)" = "$(x ${#secret})"
 
 step "Hide login in error" "A service that answers something that is no HTTP and quotes the login gets a 502 whose message has the login blanked out."
 api -G -H 'Foblet-Login: basic' -H "Foblet-Address: https://$h1" --data-urlencode "garbage=pre-$secret-post" "http://$h1/garbage" > "$EVIDENCE/garbage.txt"

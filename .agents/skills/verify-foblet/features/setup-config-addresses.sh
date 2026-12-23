@@ -8,7 +8,7 @@
 # expects: bearer adds the entry's secret as a Bearer token (internal/forward/login.go: RoundTrip) -> Bearer login
 # expects: git = true makes git send every request for upstream to the local address (internal/config/config.go: validate, internal/cli/apply.go: writeGitConfig) -> Basic login, Bearer login
 # expects: an address uses the entry whose address is its upstream, without a trailing slash (internal/config/config.go: LoginKey) -> Basic login
-# expects: an upstream that is not an http or https address with a host and no query, fragment or user is refused (internal/config/config.go: validate) -> Refuse upstream
+# expects: an upstream that is not an https address with a host and no query, fragment or user is refused (internal/config/config.go: validate) -> Refuse upstream
 # expects: a port outside 1 to 65535 is refused (internal/config/config.go: validate) -> Refuse port
 # expects: a port already used by another address is refused (internal/config/config.go: validate) -> Refuse duplicate port
 # expects: a login other than basic or bearer is refused (internal/config/config.go: validate) -> Refuse login
@@ -75,7 +75,7 @@ test "$(code "http://$ip:7601/repo-a.git/info/refs?service=git-upload-pack")" = 
 
 step "Refuse upstream" "apply refuses an upstream that is not https://host or https://host/path, names the address and the bad value, and changes nothing."
 i=0
-for bad in ftp://verify.example.com verify.example.com https:// 'https://verify.example.com/p?x=1' 'https://verify.example.com/#f' 'https://u@verify.example.com'; do
+for bad in http://verify.example.com ftp://verify.example.com verify.example.com https:// 'https://verify.example.com/p?x=1' 'https://verify.example.com/#f' 'https://u@verify.example.com'; do
   i=$((i + 1))
   refuse "upstream-$i" "$user_line$(block "$n" "$bad" 7611 basic true)" "[address.$n]: \"upstream\" must look like https://host or https://host/path, got \"$bad\""
 done
