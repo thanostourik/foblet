@@ -16,6 +16,7 @@
 # expects: a front login that an error quotes is blanked out of that error (internal/api/api.go: exchange, internal/forward/hide.go: HideInError) -> Hide front login in error
 # expects: the login the service sends back in an answer header is replaced with x characters (internal/forward/hide.go: HideSecrets) -> Hide login
 # expects: the login the service sends back in an answer body is replaced with x characters (internal/forward/hide.go: HideSecrets) -> Hide login
+# expects: a bearer token saved with spaces around it is sent without them, and is blanked out of the answer (internal/forward/login.go: RoundTrip) -> Hide token saved with spaces
 # expects: a login that an error quotes is blanked out of that error (internal/forward/relay.go: Exchange, internal/forward/hide.go: HideInError) -> Hide login in error
 # expects: a service that switches protocols is refused with 502 and its connection is closed (internal/forward/relay.go: Exchange) -> Refuse 101
 # expects: the service's Set-Cookie, trailers, 1xx answers and hop-by-hop answer headers are not passed back (internal/forward/relay.go: relay, dropHopByHop) -> Drop answer extras
@@ -30,13 +31,15 @@ h1=h1-verify-forward-api-relay.example.com
 fh=verify-forward-api-relay-front.example.com
 fh1=h1-verify-forward-api-relay-front.example.com
 jh=jira-verify-forward-api-relay.example.com
+sh=verify-forward-api-relay-spaces.example.com
+sh1=h1-verify-forward-api-relay-spaces.example.com
 dead=verify-forward-api-relay.invalid
 secret=verify-relay-secret-1
 fsecret=verify-front-secret-1
 b64=$(printf 'verify-relay-user:%s' "$secret" | base64 -w0)
 fb64=$(printf 'verify-front-user:%s' "$fsecret" | base64 -w0)
 
-cleanup() { for name in "$h" "$h1" "$fh" "$fh1" "$jh" "$dead"; do stub forget "$name" || true; done; }
+cleanup() { for name in "$h" "$h1" "$fh" "$fh1" "$jh" "$sh" "$sh1" "$dead"; do stub forget "$name" || true; done; }
 
 api() { box dev curl -s -i --max-time 15 --unix-socket /run/foblet/api.sock "$@"; }
 # status_is <file> <code>; head <file> <name>: a header's line; body <file>: the body
@@ -90,6 +93,16 @@ test "$(body hide)" = "pre $(x ${#secret}) post $(x ${#secret})"
 test "$(header_line hide X-Echo)" = "X-Echo: $(x ${#secret})"
 grep -q "^Content-Length: $((10 + 2 * ${#secret}))" "$EVIDENCE/hide.txt"
 if grep -q "$secret" "$EVIDENCE/hide.txt"; then exit 1; fi
+
+step "Hide token saved with spaces" "A bearer token saved with a space before and after it reaches the service without them, over HTTP/1.1 and HTTP/2, and comes back as x characters."
+for host in "$sh1" "$sh"; do
+  entry "https://$host" verify-relay-user "  $secret "
+  api -H 'Foblet-Login: bearer' -H "Foblet-Address: https://$host" "http://$host/spaces" > "$EVIDENCE/spaces-$host.txt"
+  status_is "spaces-$host" 200
+  if grep -q "$secret" "$EVIDENCE/spaces-$host.txt"; then exit 1; fi
+  body "spaces-$host" | jq -e --arg a "Bearer $(x ${#secret})" '.headers.Authorization == [$a]' > /dev/null
+  stub requests "$host" | jq -e --arg a "Bearer $secret" '.[-1].headers.Authorization == [$a]' > /dev/null
+done
 
 step "Refuse partial answers" "Two requests for the two halves of an answer that holds the login each get the whole answer, with the login blanked out."
 box dev curl -s -i -G --max-time 15 -H 'Range: bytes=0-9' --data-urlencode "body=$secret" "https://$h/range" > "$EVIDENCE/range-direct.txt"

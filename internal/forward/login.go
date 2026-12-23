@@ -3,6 +3,7 @@ package forward
 import (
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/thanostourik/foblet/internal/entry"
 )
@@ -48,7 +49,10 @@ func (l *tokenLogin) RoundTrip(r *http.Request, send Send) (*http.Response, []st
 	}
 	secrets := []string{found.Secret}
 	if l.bearer {
-		r.Header.Set("Authorization", "Bearer "+found.Secret)
+		// a header value is sent without the spaces around it, and only what was sent can be blanked
+		token := strings.TrimSpace(found.Secret)
+		secrets = []string{token}
+		r.Header.Set("Authorization", "Bearer "+token)
 	} else {
 		r.SetBasicAuth(found.Username, found.Secret)
 		secrets = append(secrets, BasicValue(found.Username, found.Secret))
