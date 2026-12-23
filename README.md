@@ -363,8 +363,8 @@ type = "basic"
     such as a download server, the service socket also takes `GET` and `HEAD` requests for that host
     for a minute, and sends them with no login.
 
-The front login takes the request's `Authorization` header, so a service behind it must log in
-another way, for example with a session cookie. foblet refuses a request that would need the header
+A module's login takes the request's `Authorization` header, so a service behind a sign-in must log
+in another way, for example with a session cookie. foblet refuses a request that would need the header
 twice. Running the command again with the same file changes nothing. To change a module, edit the file
 and add it again.
 
@@ -503,8 +503,8 @@ foblet reads every item the connected account can see, of Passbolt's older and n
 So in Passbolt:
 
 - **A login** is an item whose URI is the service's address, with its username and password.
-- **A front login** is an item whose URI is the address in the module file's `login`, with the
-  username and password that the sign-in takes.
+- **A custom module's login** is an item whose URI is the address in the module file's `login`, with
+  the username and password that the sign-in takes, or with a `bearer` module's token as the password.
 - **Jira Cloud** is an item whose URI is the site's address, such as `https://example.atlassian.net`,
   with the account's email as the username and an API token as the password.
 - **The SSH key** is an item named `ssh-key` (or whatever name is in `[ssh] keys`). Its password
@@ -614,9 +614,10 @@ exec cat /etc/foblet-example/items.json
   HTTPS. Two headers name the service login: `Foblet-Login` (`basic`, `bearer`, or `jira`, the login of
   the jira module) and `Foblet-Address`, the address of the entry. The login goes only to paths under
   that address. A host behind a front login gets the front login too, and a request with neither
-  login is refused, unless it follows a redirect of a `bearer` module's host. foblet drops any login header, cookie and `Foblet-` header the caller sends,
-  never passes the service's `Set-Cookie`, trailers or 1xx answers back, does not forward `TRACE`, `CONNECT`, a protocol upgrade
-  or a path with `..` in it, and replaces a login that the service sends back with `x` characters.
+  login is refused, unless it follows a redirect of a `bearer` module's host. foblet drops any login
+  header, cookie and `Foblet-` header the caller sends, never passes the service's `Set-Cookie`,
+  trailers or 1xx answers back, does not forward `TRACE`, `CONNECT`, a protocol upgrade or a path
+  with `..` in it, and replaces a login that the service sends back with `x` characters.
   It drops `Range`, so an answer always comes whole and a partial download cannot be resumed, and it
   refuses an answer that the service sent compressed or in part. The service has handled the request
   by then, so do not repeat a write after that error. It does not follow redirects. By hand, with `curl`:

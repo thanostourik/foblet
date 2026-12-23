@@ -22,7 +22,6 @@ const (
 var (
 	githubDownloads = []string{githubCodeload, githubAssets, githubLogs}
 	operationName   = regexp.MustCompile(`(?m)^\s*(?:query|mutation)\s+(\w+)`)
-	assetPath       = regexp.MustCompile(`^` + githubRepo + `/releases/assets/7$`)
 )
 
 func bearerOf(r *http.Request) string {
@@ -121,7 +120,7 @@ func (s *stub) githubAPIServe(w http.ResponseWriter, r *http.Request, host strin
 		writeJSON(w, http.StatusOK, map[string]any{"id": 9, "tag_name": "v1.0.0", "name": "v1.0.0", "url": api + "/releases/9",
 			"upload_url":  "https://" + githubUploads + githubRepo + "/releases/9/assets{?name,label}",
 			"zipball_url": api + "/zipball/v1.0.0", "tarball_url": api + "/tarball/v1.0.0", "assets": []any{asset}})
-	case assetPath.MatchString(path):
+	case path == githubRepo+"/releases/assets/7":
 		redirect(githubAssets + "/github-production-release-asset/7")
 	case path == githubRepo+"/zipball/v1.0.0":
 		redirect(githubCodeload + "/octo/demo/legacy.zip/refs/tags/v1.0.0")
