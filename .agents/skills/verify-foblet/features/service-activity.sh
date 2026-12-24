@@ -3,11 +3,12 @@
 # shares: stub-ssh-keys: the stub's authorized_keys file
 # expects: a request through the service socket is logged with the program, its pid, the login's entry, the method, the url and the status (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP, internal/peer/peer.go: UnixCaller) -> Log a request
 # expects: a query, a header, a body and the entry's username and secret are never logged (internal/activity/activity.go: withoutSecrets) -> Log a request
-# expects: a request that got no answer, or one foblet cannot pass on because it is partial or compressed, is logged as failed (internal/activity/activity.go: Exchange, internal/forward/relay.go: Exchange) -> Log a failed request
+# expects: a request that got no answer, or one foblet cannot pass on because it is partial or compressed, is logged as failed with the reason (internal/activity/activity.go: Exchange, internal/forward/relay.go: Exchange, internal/forward/relay.go: Sender) -> Log a failed request
+# expects: a long run of letters and digits in the reason of a failure is cut to its first 7 characters (internal/activity/activity.go: shortenTokens) -> Log a failed request
 # expects: a request that foblet refuses, before or after it is routed, is not logged as a use (internal/activity/activity.go: Exchange, internal/api/api.go: ServeHTTP, internal/forward/relay.go: Exchange) -> Log a failed request
 # expects: a request through a front login names the front login's entry, next to the service login's or alone (internal/api/api.go: ServeHTTP) -> Log a front login
 # expects: a host and a login are logged in small letters, however the caller writes them (internal/activity/activity.go: Exchange, internal/activity/activity.go: EntryKey) -> Write a host in capitals
-# expects: a long run of letters and digits in a path is cut to its first 7 characters, and other names and escapes stay (internal/activity/activity.go: withoutSecrets) -> Shorten tokens
+# expects: a long run of letters and digits in a path is cut to its first 7 characters, and other names and escapes stay (internal/activity/activity.go: withoutSecrets, internal/activity/activity.go: shortenTokens) -> Shorten tokens
 # expects: an entry's address is logged without a login or a query in it, and with a token in its path cut but not in its host (internal/activity/activity.go: EntryKey) -> Shorten tokens, Log a front login
 # expects: a server with a host certificate is logged with the fingerprint of its host key (internal/signer/purpose.go: purpose) -> Log a server with a certificate
 # expects: a line break in a program's name, a path or a signature's namespace cannot start a log line (internal/activity/activity.go: Used) -> Refuse forged lines
@@ -48,6 +49,7 @@ printf '%s\n' "$secret" | box root foblet set "https://$host" --username "$user"
 printf '%s\n' "$secret" | box root foblet set "https://$host/hook/T0k3nT0k3nT0k3nT0k3nT0k3n" --secret-file - > /dev/null
 printf '%s\n' "$secret" | box root foblet set "https://$long" --secret-file - > /dev/null
 printf '%s\n' "$secret" | box root foblet set "https://$down:8443" --secret-file - > /dev/null
+printf '%s\n' "$secret" | box root foblet set "https://$long:8443" --secret-file - > /dev/null
 printf '%s\n' "$secret" | box root foblet set "$gate" --username "$user" --secret-file - > /dev/null
 printf '[front]\nhosts = ["%s"]\nlogin = "%s"\ntype = "basic"\n' "$front" "$gate" | box put /dev/stdin /root/front.toml
 box root foblet module add /root/front.toml
@@ -68,9 +70,11 @@ for text in query-text header-text body-text "$secret" "$user"; do
   if grep -q -F -- "$text" "$EVIDENCE/request.txt"; then echo "the journal holds $text"; exit 1; fi
 done
 
-step "Log a failed request" "A request to a service that cannot be reached is logged as failed; so are one with a partial and one with a compressed answer; one that foblet refuses, such as the creation of a Jira token, and one of another user are not logged as a use."
+step "Log a failed request" "A request to a service that cannot be reached is logged as failed with the reason, a long token in it cut; so are one with a partial and one with a compressed answer; one that foblet refuses, such as the creation of a Jira token, and one of another user are not logged as a use."
 test "$(api -H 'Foblet-Login: bearer' -H "Foblet-Address: https://$down:8443" "http://$down:8443/x")" = 502
-logged "program=curl pid=[0-9]+ login=https://$down:8443 method=GET url=https://$down:8443/x status=failed"
+logged "program=curl pid=[0-9]+ login=https://$down:8443 method=GET url=https://$down:8443/x status=failed error=\"could not reach $down:8443: dial tcp [0-9.]+:8443: connect: connection refused\""
+test "$(api -H 'Foblet-Login: bearer' -H "Foblet-Address: https://$long:8443" "http://$long:8443/x")" = 502
+logged "program=curl .* url=https://$long:8443/x status=failed error=\"could not reach 0123456\.\.\.-activity\.example\.com:8443: dial tcp .*\""
 before=$(uses)
 test "$(api -H 'Foblet-Login: nosuch' -H "Foblet-Address: https://$host" "http://$host/refused")" = 400
 test "$(box other curl -sS -m 20 -o /dev/null -w '%{http_code}' --unix-socket /run/foblet/api.sock "${bearer[@]}" "http://$host/refused")" = 403
@@ -81,9 +85,11 @@ test "$(api "${bearer[@]}" "http://$host/after-refused")" = 200
 logged "program=curl .* url=https://$host/after-refused status=200"
 test "$(uses)" = $((before + 1))
 test "$(api "${bearer[@]}" "http://$host/part?status=206&body=part")" = 502
-logged "program=curl .* url=https://$host/part status=failed"
+logged "program=curl .* url=https://$host/part status=failed error=\"the service got the request, but sent only a part of its answer, .*\""
 test "$(api "${bearer[@]}" "http://$host/compressed?gzip=1&body=whole")" = 502
-logged "program=curl .* url=https://$host/compressed status=failed"
+logged "program=curl .* url=https://$host/compressed status=failed error=\"the service got the request, but compressed its answer, .*\""
+journal | grep 'status=failed' > "$EVIDENCE/failed.txt"
+if grep -q -F -- "$secret" "$EVIDENCE/failed.txt"; then echo "the journal holds $secret"; exit 1; fi
 
 step "Log a front login" "A request with only a front login names its entry, and foblet jira behind one names both entries."
 test "$(api "http://$front/page")" = 200

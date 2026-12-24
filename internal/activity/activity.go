@@ -41,12 +41,13 @@ func Exchange(out *http.Request, send forward.Send, exchange func(forward.Send) 
 	if !used {
 		return response, err
 	}
-	var status any = "failed"
-	if err == nil {
-		status = response.StatusCode
+	attributes = append(attributes, "method", out.Method, "url", withoutSecrets(out.URL))
+	if err != nil {
+		Used(append(attributes, "status", "failed", "error", shortenTokens(err.Error()))...)
+		return response, err
 	}
-	Used(append(attributes, "method", out.Method, "url", withoutSecrets(out.URL), "status", status)...)
-	return response, err
+	Used(append(attributes, "status", response.StatusCode)...)
+	return response, nil
 }
 
 func EntryKey(key string) string {
@@ -62,11 +63,14 @@ func EntryKey(key string) string {
 }
 
 func withoutSecrets(address *url.URL) string {
-	path := escapeOrLongRun.ReplaceAllStringFunc(address.EscapedPath(), func(run string) string {
+	return address.Scheme + "://" + strings.ToLower(address.Host) + shortenTokens(address.EscapedPath())
+}
+
+func shortenTokens(text string) string {
+	return escapeOrLongRun.ReplaceAllStringFunc(text, func(run string) string {
 		if len(run) < shortestToken || !strings.ContainsAny(run, "0123456789") {
 			return run
 		}
 		return run[:tokenStart] + "..."
 	})
-	return address.Scheme + "://" + strings.ToLower(address.Host) + path
 }

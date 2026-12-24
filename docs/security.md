@@ -100,13 +100,15 @@ journalctl -u foblet | grep 'INFO used'
 ```text
 Dec 23 10:14:02 laptop foblet[812]: INFO used program=curl pid=4121 login=https://gitlab.example.com method=GET url=https://gitlab.example.com/api/v4/user status=200
 Dec 23 10:14:09 laptop foblet[812]: INFO used address=gitlab login=https://gitlab.example.com method=POST url=https://gitlab.example.com/team/app.git/git-receive-pack status=200
+Dec 23 10:14:40 laptop foblet[812]: INFO used program=curl pid=4127 login=https://gitlab.example.com method=GET url=https://gitlab.example.com/api/v4/user status=failed error="could not reach gitlab.example.com: dial tcp: lookup gitlab.example.com: no such host"
 Dec 23 10:15:31 laptop foblet[812]: INFO used program=ssh pid=4130 key=ssh-key for="ssh login" user=root server=SHA256:uNiVztksCsDhcc0u9e8BgrJXVGDgUT2kZZJgnzJ7sgQ
 Dec 23 10:16:12 laptop foblet[812]: INFO used program=ssh-keygen pid=4144 key=ssh-key for="git commit or tag"
 ```
 
 - **A request** shows the entry of the login (`login`), of the front login (`front`), or both, and the
-  status the service answered with. `status=failed` means foblet has no answer to pass on: the
-  request may still have reached the service. A request that foblet refuses itself is not logged, and
+  status the service answered with. `status=failed` means foblet has no answer to pass on, and `error`
+  says why, such as a name that could not be looked up: the request may still have reached the
+  service. A request that foblet refuses itself is not logged, and
   neither is one that gets no login, such as a download that GitHub redirects `gh` to.
   The line is written when the answer arrives, so a request that is still open when the service stops
   leaves none.
@@ -119,7 +121,8 @@ Dec 23 10:16:12 laptop foblet[812]: INFO used program=ssh-keygen pid=4144 key=ss
   `pid` comes from Linux. A git request through a local address shows only the address: Linux tells
   foblet which user made it, not which program.
 - **Never logged:** what follows the `?` in an address, headers, bodies, and any username or secret of
-  an entry. A path is logged. A run of 20 or more letters and digits in it, with at least one digit,
+  an entry. The one exception is `error`, which can quote a line of an answer that is not valid HTTP.
+  A path is logged. A run of 20 or more letters and digits in a path or an `error`, with at least one digit,
   is cut to its first 7 characters, since it may be a token. A secret in a path that looks different,
   such as one with a `-` in it, is logged as it is. A value longer than 1,000 characters loses its
   middle part.
