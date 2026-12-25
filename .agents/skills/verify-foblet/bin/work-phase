@@ -108,7 +108,7 @@ def change(state, command, args):
             return "source changed during " + job["kind"] + ". Discard the result and repeat on stable inputs."
         if phase == "review" and job["kind"] in ("review", "delegate") and result == ["0"]:
             state["reviewed"] = job["snapshot"]
-        if phase == "final" and job["kind"] in ("affected", "run"):
+        if phase == "final" and job["kind"] in ("drive", "run"):
             state["result"] = state.get("result", True) and result == ["0"]
         return
     if command == "recover":
@@ -123,8 +123,6 @@ def change(state, command, args):
             refuse(f"{kind} unavailable during {phase}")
         if phase and not review and kind != "down" and phase not in ("focused", "final"):
             refuse("enter focused verification first")
-        if phase and kind == "affected" and phase != "final":
-            refuse("only the final candidate can run affected")
         if phase and kind == "all":
             refuse("full-suite maintenance belongs outside the task")
         if key in active or active and (not review or any(job["kind"] not in ("review", "delegate") for job in active.values())):

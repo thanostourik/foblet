@@ -173,6 +173,71 @@ request: `stub requests <host>`.
   feature's box.
 - `test-build.sh <version> <output>`: another foblet build, such as a release.
 
+## Quick look
+
+Run `.agents/skills/verify-foblet/bin/verify up` from the repository root first. Each example
+uses the cached build in a fresh box and prints the saved output. Read it before the next
+look replaces it. Run `.agents/skills/verify-foblet/bin/verify down` when finished.
+
+**CLI (3 s).** Replace `status` and its output check to inspect another command.
+
+```bash
+.agents/skills/verify-foblet/bin/verify look <<'EOF'
+cleanup() { box rm; }
+box up
+box dev foblet status | tee "$EVIDENCE/status.txt"
+grep -Fq '0 entries' "$EVIDENCE/status.txt"
+EOF
+```
+
+**Control socket (3 s).** Change `/list` to another control route and check its response.
+
+```bash
+.agents/skills/verify-foblet/bin/verify look <<'EOF'
+cleanup() { box rm; }
+box up
+box dev curl -fsS --unix-socket /run/foblet/control.sock http://foblet/list | tee "$EVIDENCE/list.json"
+jq -e '. == []' "$EVIDENCE/list.json"
+EOF
+```
+
+**Module API (2 s).** This checks the missing-login message. Change the URL and headers to try another request.
+
+```bash
+.agents/skills/verify-foblet/bin/verify look <<'EOF'
+cleanup() { box rm; }
+box up
+box dev curl -sS --unix-socket /run/foblet/api.sock http://look.example.com/ | tee "$EVIDENCE/api.txt"
+grep -Fq 'no login to add for look.example.com' "$EVIDENCE/api.txt"
+EOF
+```
+
+**SSH agent (3 s).** An empty agent returns status 1. Change the command and expected result to inspect another agent operation.
+
+```bash
+.agents/skills/verify-foblet/bin/verify look <<'EOF'
+cleanup() { box rm; }
+box up
+rc=0
+box dev env SSH_AUTH_SOCK=/run/foblet/ssh.sock ssh-add -l > "$EVIDENCE/agent.txt" 2>&1 || rc=$?
+cat "$EVIDENCE/agent.txt"
+test "$rc" = 1
+grep -Fxq 'The agent has no identities.' "$EVIDENCE/agent.txt"
+EOF
+```
+
+**Local address (3 s).** Change `/check` in the request and in the echoed path to inspect another route.
+
+```bash
+.agents/skills/verify-foblet/bin/verify look <<'EOF'
+cleanup() { box rm; stub forget verify-look.example.com; }
+box up
+address-add verify-look https://verify-look.example.com 7421 dev sample
+box dev curl -fsS http://127.0.0.1:7421/check | tee "$EVIDENCE/address.json"
+jq -e '.path == "/check"' "$EVIDENCE/address.json"
+EOF
+```
+
 ## Focused checks
 
 - Tests: none (the repo has no test files); `go build ./...`.

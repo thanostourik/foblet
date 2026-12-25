@@ -1,24 +1,14 @@
 #!/usr/bin/env python3
-"""reach <ranges file>: which features check the code a change edits. bin/verify affected calls it.
+"""reach <ranges file> <notes file>: the recipes near a change, with the checks it could break. bin/verify affected calls it.
 reach --citations: the '# expects:' lines that cite code the checkouts do not have. bin/verify lint calls it.
 
-The ranges file holds one changed line range per line, `<path>\t<first line>\t<lines>`, with paths as
-recipes name them. Prints one finding per line:
-  direct\t<feature>\t<file>: <scope>            an '# expects:' line cites the edited scope, or a unit test of it.
-                                                The features whose cited behaviors share most words with the edit
-                                                come first.
-  caller\t<feature>\t<file>: <scope>\t<path>\t<behaviors>\t<uses>
-                                                an '# expects:' line cites a scope that uses the edited one, <uses>
-                                                uses away, three at most; <path> is the shortest way back to the edit,
-                                                and <behaviors> are up to four behaviors the feature checks, joined by
-                                                ' | ': first those that share words with the edit, then those it
-                                                checks at that scope. The features that share most come first.
-  listed\t<feature>                             lists a changed file, and cites no code the edit reaches
-  blind\t<feature>                              lists a changed file and has no '# expects:' line with a step
-  loose\t<file>: <scope>                        edited code that no recipe cites or reaches
-  quiet\t<path>                                 a changed file no feature lists, with nothing reached from it
+The ranges file holds one changed line range per line, `<path>\t<first line>\t<lines>`, with paths as recipes name them.
+The notes file holds `<feature>\t<note>` lines, such as a pass that still counts, which are shown beside the feature.
+A recipe is near the change when an '# expects:' line cites the edited code, or code up to three uses from it, or when its
+'# touches:' line names an edited file. Under each of the closest come the checks to weigh, with their step and how long
+the last drive took to finish it. This only lists: being near an edit does not mean a result can differ.
 With --citations it prints `<feature>\t<file>: <name>\t<reason>` for each citation of a code file that names
-no file of the checkouts, or a name that file does not hold. A change to such code can never select the feature.
+no file of the checkouts, or a name that file does not hold. A change to such code can never list the feature.
 A scope is the function, method, handler or block a line sits in. It is found by indentation, so it needs no
 parser and works for every language whose blocks are indented. Uses are found by name, with `git grep`.
 Shipped by create-project-verification-skill.
@@ -253,7 +243,8 @@ for recipe in sorted((skill / "features").glob("*.sh")):
         cites[file_part.strip()][re.sub(r"\(\)$", "", cited.strip())].add(recipe.stem)
         for file, name in sources(found.group(1)):
             cites[file][name].add(recipe.stem)
-        behaviors[recipe.stem].append((line[10:found.start()].strip(), pathlib.Path(file_part.strip()).name, cited.strip()))
+        scopes = {(pathlib.Path(file).name, name) for file, name in [*sources(found.group(1)), (file_part.strip(), cited.strip())]}
+        behaviors[recipe.stem].append((line[10:found.start()].strip(), scopes, line[found.end():].strip().split(", ")))
 
 
 def cited_in(path):
@@ -293,20 +284,19 @@ def stems(text):
     return {word.lower()[:6] for word in re.findall(r"[A-Z]?[a-z]{3,}|[A-Z]{3,}", text)} - COMMON
 
 
-spread = collections.Counter(word for checked in behaviors.values() for word in set().union(*(stems(text) for text, _, _ in checked)))
+spread = collections.Counter(word for checked in behaviors.values() for word in set().union(*(stems(text) for text, *_ in checked)))
 
 
-def evidence(feature, file, user, words):
+def evidence(feature, scopes, words):
     """(minus how much the feature's behaviors share with the edit, up to four of them): the closest first, rare words
-    weigh most. A behavior the feature checks at the caller `user` counts even when it shares no word."""
+    weigh most. A behavior the feature checks at one of the (file, name) scopes counts even when it shares no word."""
     scored = []
-    for text, cited_file, cited_name in behaviors[feature]:
+    for text, cited, at_steps in behaviors[feature]:
         score = sum(1 / spread[word] for word in stems(text) & words)
-        at_user = cited_file == pathlib.Path(file).name and user in cited_name
-        if score or at_user:
-            scored.append((-score, not at_user, text[:170]))
-    scored = sorted(set(scored))[:4]
-    return (scored[0][0] if scored else 0), " | ".join(text for _, _, text in scored)
+        if score or cited & scopes:
+            scored.append((not cited & scopes, -score, text, at_steps))
+    scored.sort()
+    return min((score for _, score, *_ in scored), default=0), [(text, at_steps) for _, _, text, at_steps in scored[:4]]
 
 
 def label(path, name):
@@ -353,55 +343,7 @@ def unmatched(changed=None, edited=()):
             yield feature, f"{file}: {name}", "the file has no such name" if exists_now else "no such file"
 
 
-def recipe_body(text):
-    header, separator, commands = text.partition("\n\n")
-    lines = []
-    for line in header.split("\n"):
-        if line.startswith("# touches:"):
-            lines.append("# touches:")
-            continue
-        found = reference(line)
-        if found and ": " in found.group(1):
-            line = line[:found.start(1)] + line[found.end(1):]
-        lines.append(line)
-    return "\n".join(lines) + separator + commands
-
-
-def references_only(path, base, gaps):
-    old = subprocess.run(["git", "-C", root, "show", f"{base}:{path}"], capture_output=True)
-    if old.returncode:
-        return False
-    before = old.stdout.decode()
-    after = (root / path).read_bytes().decode()
-    if before == after or recipe_body(before) != recipe_body(after):
-        return False
-    for old_line, line in zip(before.splitlines(), after.splitlines()):
-        if old_line == line:
-            continue
-        if line.startswith("# touches:"):
-            paths = set(line[10:].split())
-            if not paths or any(exists(p) for p in set(old_line[10:].split()) - paths):
-                return False
-            continue
-        found = reference(line)
-        if not found:
-            return False
-        refs = set(sources(found.group(1)))
-        if not refs or any(pathlib.Path(f).suffix not in CODE or TESTS.search(f)
-                           or len(resolving_files(f, n)) != 1 for f, n in refs):
-            return False
-    for kind, name, file in gaps:
-        if kind == "expectation" and name.startswith(pathlib.Path(path).stem + " "):
-            return False
-        if kind == "action" and any(matches(file, f) and n == name for line in before.splitlines()
-                                    if (ref := reference(line)) for f, n in sources(ref.group(1))):
-            return False
-        if kind == "entry point" and file in before:
-            return False
-    return True
-
-
-def check_changes(work, base):
+def check_changes(work):
     changed = set((work / "changed").read_text().splitlines())
     edited = {pathlib.Path(path).stem: path for path in changed
               if (root / path).parent == skill / "features" and path.endswith(".sh") and (root / path).is_file()}
@@ -410,16 +352,8 @@ def check_changes(work, base):
         for feature in features:
             if (path in changed or feature in edited) and not exists(path):
                 broken.append((feature, path, "missing # touches path"))
-    for issue in broken:
-        print(*issue, sep="\t", file=sys.stderr)
-    if broken:
-        sys.exit("verify: repair broken recipe references before running affected features")
-    if not edited or not (work / "uncovered").exists():
-        return
-    gaps = [line.split("\t", 2) for line in (work / "uncovered").read_text().splitlines()]
-    for feature, path in edited.items():
-        if references_only(path, base, gaps):
-            print(feature)
+    for feature, cited, reason in broken:
+        print(f"  {feature}: {cited} ({reason})")
 
 
 def definition(lines, start):
@@ -511,12 +445,11 @@ if sys.argv[1:] == ["--citations"]:
     sys.exit()
 
 if sys.argv[1] == "--changes":
-    check_changes(pathlib.Path(sys.argv[2]), sys.argv[3])
+    check_changes(pathlib.Path(sys.argv[2]))
     sys.exit()
 
 
 direct = collections.defaultdict(set)
-closeness = collections.Counter()
 callers = collections.defaultdict(list)
 edited = {}
 edit_words = collections.defaultdict(set)
@@ -545,9 +478,7 @@ for line in pathlib.Path(sys.argv[1]).read_text().split("\n"):
         if name:
             reached.add(key)
             for feature in cited[name]:
-                direct[feature].add(label(path, name))
-                closeness[feature] += sum(1 / spread[word] for checked, file, at in behaviors[feature]
-                                          if file == pathlib.Path(path).name and name in at for word in stems(checked) & stems(text))
+                direct[feature].add((pathlib.Path(path).name, name))
         if definition and pathlib.Path(path).suffix in CODE:
             edited.setdefault(key, label(path, definition))
             edit_words[key] |= stems(text) | stems(definition)
@@ -605,9 +536,9 @@ while frontier:
             reached.add(source)
             for feature in cited[user]:
                 if TESTS.search(file) and steps == 1:
-                    direct[feature].add(here)
+                    direct[feature].add((source[1].rpartition("/")[2], source[2]))
                 else:
-                    callers[feature].append((steps, label(file, user), here, *evidence(feature, file, user, edit_words[source])))
+                    callers[feature].append((steps, label(file, user), here, source, (pathlib.Path(file).name, user)))
             continue
         if definition is None and is_member(lines, index):
             definition = defined_name(lines[index], member=True) or (name if "export" in lines[index] else None)
@@ -616,18 +547,55 @@ while frontier:
             trail[key], origin[key] = f"{label(file, definition)} uses {here}", source
             frontier.append((key, steps + 1))
 
-for feature, why in sorted(direct.items(), key=lambda item: (-closeness[item[0]], item[0])):
-    print("direct", feature, ", ".join(sorted(why)), sep="\t")
-shortest = {feature: min(found) for feature, found in callers.items() if feature not in direct}
-for feature, (steps, user, path, _, checked) in sorted(shortest.items(), key=lambda item: (item[1][3], item[0])):
-    print("caller", feature, user, path, checked, steps, sep="\t")
-listing = {feature for path in changed_files for feature in touches.get(path, ())} - set(direct) - set(callers)
-for feature in sorted(listing):
-    print("listed" if behaviors[feature] else "blind", feature, sep="\t")
+notes = dict(line.split("\t", 1) for line in pathlib.Path(sys.argv[2]).read_text().splitlines())
+all_words = set().union(*edit_words.values())
+
+
+def timed_steps(feature):
+    """label -> what to add to a check that names it: the step's number, and when the last drive finished it."""
+    labels = re.findall(r'^step "([^"]+)"', (skill / "features" / f"{feature}.sh").read_text(errors="replace"), re.M)
+    log, total = skill / ".cache/drive" / feature / "log", skill / ".cache/drive" / feature / "seconds"
+    begun = re.findall(r"^== (.*?)(?:: .*)? \(at (\d+)s\)$", log.read_text(errors="replace"), re.M) if total.exists() else []
+    ends = {name: end for (name, _), (_, end) in zip(begun, begun[1:])}
+    size = f"{len(labels)} steps" + (f", {total.read_text().strip()} s" if total.exists() else "")
+    return size, {name: f'"{name}" (step {number}' + (f", done after {ends[name]} s)" if name in ends else ")")
+                  for number, name in enumerate(labels, 1)}
+
+
+def show(feature, why, checks):
+    size, steps = timed_steps(feature)
+    print(f"  {feature} [{size}]{notes.get(feature, '')}: {why}")
+    for text, at_steps in checks:
+        print(f"      {text[:170]} -> {', '.join(steps.get(name, name) for name in at_steps[:3])}")
+
+
+def listing(title, rows):
+    if rows:
+        print(title)
+        for row in rows:
+            show(*row)
+
+
+found = {feature: evidence(feature, scopes, all_words) for feature, scopes in direct.items()}
+listing("Recipes that check the edited code:",
+        [(feature, ", ".join(sorted(f"{file}: {name}" for file, name in direct[feature])), found[feature][1])
+         for feature in sorted(direct, key=lambda feature: (found[feature][0], feature))])
+near, far = [], []
+for feature in sorted(set(callers) - set(direct)):
+    steps, user, path, source, scope = min(callers[feature])
+    if steps > 1:
+        far.append(feature)
+        continue
+    score, checks = evidence(feature, {scope}, edit_words[source])
+    near.append((score, feature, f"{user} uses {path}", checks))
+listing("Recipes that check code one use away from it:", [row[1:] for row in sorted(near, key=lambda row: row[:2])])
+listed = sorted({feature for path in changed_files for feature in touches.get(path, ())} - set(direct) - set(callers))
+if far or listed:
+    print("Farther away, or only naming an edited file: " + " ".join(far + listed))
 quiet = [path for path in changed_files if not touches.get(path) and not TESTS.search(path) and not path.endswith(PROSE)
          and not any(key[0] + key[1] == path for key in reached)]
-for key, name in edited.items():
-    if key not in reached and key[0] + key[1] not in quiet:
-        print("loose", crowded.get(key, name), sep="\t")
-for path in quiet:
-    print("quiet", path, sep="\t")
+loose = [crowded.get(key, name) for key, name in edited.items() if key not in reached and key[0] + key[1] not in quiet]
+if loose or quiet:
+    print("Edited code no recipe names (search the recipes for what it produces, such as its route, table, message or label):")
+    for name in loose[:20] + quiet[:20]:
+        print(f"  {name}")
