@@ -8,11 +8,28 @@ export PATH="$VERIFY_SKILL/bin:$PATH"
 verify_step=Start verify_step_since=$EPOCHSECONDS
 
 step() {
+  [[ -z ${VERIFY_UNTIL:-} || $verify_step != "$VERIFY_UNTIL" ]] || exit 0
   [[ -z ${VERIFY_TIMING:-} ]] || printf 'step %s\n' "${EPOCHREALTIME/,/.}" >> "$VERIFY_TIMING" || true
   verify_step=$1 verify_step_since=$EPOCHSECONDS
   printf '%s\n' "$1" > "$VERIFY_DIR/step"
   printf '%s\n' "${2:-}" > "$VERIFY_DIR/intent"
   printf '\n== %s: %s (at %ss)\n' "$1" "${2:-}" "$SECONDS"
+}
+
+# Runs Maestro commands on stdin that are split into steps by `step "<label>" "<what it proves>"` lines.
+maestro_batch() {
+  local line flow=""
+  local header='^step "([^"]+)" "([^"]+)"$'
+  while IFS= read -r line; do
+    if [[ ! $line =~ $header ]]; then
+      flow+=$line$'\n'
+      continue
+    fi
+    [[ -z $flow ]] || maestro.sh flow <<< "$flow"
+    flow=""
+    step "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+  done
+  maestro.sh flow <<< "$flow"
 }
 
 known_failure() {
